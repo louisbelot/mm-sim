@@ -11,6 +11,7 @@ from mmsim.bots import GLFT
 from mmsim.flow import (
     CSTParams,
     HawkesFlow,
+    MarkedFlow,
     RegimeFlow,
     Resilient,
     ZeroIntelligence,
@@ -206,6 +207,39 @@ def test_hawkes_flow_keeps_time_with_the_simulator():
 def test_hawkes_flow_needs_two_dimensions():
     with pytest.raises(ValueError):
         HawkesFlow(SKY, Hawkes.make(1.0, 0.5, 1.0))
+    with pytest.raises(ValueError):
+        MarkedFlow(SKY, Hawkes.symmetric(0.94, 0.6, 0.1, 6.0), Sizes.itch().split(2))
+
+
+def test_marked_flow_sizes_follow_the_class_and_the_kernel_refits():
+    br = np.array(
+        [
+            [0.5, 0.2, 0.1, 0.0],
+            [0.0, 0.1, 0.0, 0.0],
+            [0.1, 0.0, 0.5, 0.2],
+            [0.0, 0.0, 0.0, 0.1],
+        ]
+    )
+    h = Hawkes.make([0.4, 0.3, 0.4, 0.3], br * 6.0, 6.0)
+    flow = MarkedFlow(SKY.scale(lam=3.0), h, Sizes.itch().split(2))
+    book, ids, rng = Book(), itertools.count(1), random.Random(5)
+    flow.seed(book, 1000, 1001, ids)
+    T, qty = 2000.0, []
+    while (step := flow.step(book, rng, T - flow.t, ids)) is not None:
+        ev = step[1](book)
+        if ev[0].type == EventType.ACCEPTED and ev[0].price == 0:
+            qty.append(ev[0].qty)
+    assert book.audit() == ""
+    times = np.array([t for t, _, _ in flow.markets])
+    marks = np.array([2 * s + k for _, s, k in flow.markets])
+    qty = np.array(qty)
+    assert len(qty) == len(marks)
+    assert np.all((qty == 1) == (marks % 2 == 0))
+    m = np.linalg.inv(np.eye(4) - br)
+    sd = np.sqrt(np.diag(m @ np.diag(h.mean_rate()) @ m.T) * T)
+    assert np.all(np.abs(np.bincount(marks, minlength=4) - h.mean_rate() * T) < 4 * sd)
+    g = fit(times, marks, T, 4)
+    assert np.allclose(g.branching, br, atol=0.08)
 
 
 class Prints(Agent):
