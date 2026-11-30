@@ -3,7 +3,11 @@ import random
 
 import numpy as np
 import pytest
+from scripted import limit, make
+from test_bots import quotes
 
+from mmsim.book import Side
+from mmsim.bots import SymmetricQuoter
 from mmsim.qvalue import Queue, QueueValue
 from mmsim.sizes import Sizes
 
@@ -113,3 +117,37 @@ def test_value_splits_by_outcome():
     assert QueueValue(q, 0.0, 0.0).value(1.0, 4) == pytest.approx(q.fill(4))
     assert v.rate(0.5, 2, 1) == pytest.approx(v.value(0.5, 2, 1) / life[2, 1])
 
+
+def rule(clear, nu=0.15):
+    return QueueValue(Queue(ZETA, 0.35, 1.85, 0.71, nu), stand=-0.04, clear=clear)
+
+
+def picks(qv, back=1):
+    sim = make([], SymmetricQuoter(qv=qv, back=back))
+    sim.run(1.0)
+    return quotes(sim.contexts[0])
+
+
+def test_rule_takes_the_better_rate_of_improving_and_joining():
+    seen = set()
+    for nu, clear in ((1.0, 0.0), (1.0, -0.9), (0.15, 0.0)):
+        qv = rule(clear, nu)
+        improve = qv.rate(0.5, 0, 0) > qv.rate(1.5, 5, 0)
+        want = (100, 101) if improve else (99, 102)
+        assert picks(qv) == [(Side.BUY, want[0]), (Side.SELL, want[1])]
+        seen.add(improve)
+    assert seen == {True, False}
+
+
+def test_rule_never_goes_behind_the_best():
+    assert picks(rule(-3.0), back=3) == [(Side.BUY, 99), (Side.SELL, 102)]
+
+
+def test_place_counts_others_around_the_own_order():
+    bot = SymmetricQuoter(qv=rule(-3.0))
+    sim = make([(1.0, limit(Side.BUY, 99)), (1.0, limit(Side.BUY, 99, 2))], bot)
+    sim.run(2.0)
+    ctx = sim.contexts[0]
+    assert bot._place(ctx, Side.BUY, 99) == (0, 5, 3)
+    assert bot._place(ctx, Side.BUY, 100) == (0, 0, 0)
+    assert bot._place(ctx, Side.BUY, 98) == (8, 0, 0)
