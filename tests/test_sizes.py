@@ -75,3 +75,16 @@ def test_vuong_picks_the_true_law():
         k = sample(truth, 5000, 9)
         z = vuong(fit_zeta(k, cap), fit_geometric(k, cap), k)
         assert sign * z > 3
+
+
+def test_split_conditions_on_each_side():
+    s = Sizes.itch()
+    low, high = s.split(2)
+    assert low == Sizes.unit()
+    assert high.pmf[0] == 0 and sum(high.pmf) == pytest.approx(1)
+    assert s.pmf[0] * 1 + (1 - s.pmf[0]) * high.mean == pytest.approx(s.mean)
+    assert set(sample(high, 2000, 3)) <= set(range(2, 21))
+    with pytest.raises(ValueError):
+        s.split(1)
+    with pytest.raises(ValueError):
+        Sizes.unit().split(2)
