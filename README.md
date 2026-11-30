@@ -635,6 +635,94 @@ $1,617 (+1,355, se 241), on a third of the volume and at -0.53 instead of
 other three move within noise. The quoter still loses money on most symbols;
 the rule cuts the bad volume first. It does not make the quotes good.
 
+### What a place in the queue is worth
+
+Moallemi and Yuan (2016) value a limit order by its position in the queue: an
+order at the front fills often and mostly against small prints, an order at
+the back fills only when a print is big enough to reach it, and such a print
+usually empties the level, so the price moves against the fill. Big prints
+are exactly what the ITCH sizes added, so the question can now be asked here.
+I could not get the paper's text on this run (both copies I tried refused the
+connection), so `mmsim.qvalue` is a model of this simulator's own flow, built
+from scratch, and not a transcription of theirs.
+
+The state is (a, b): lots of others ahead of a one-lot quote and behind it.
+Market orders come at rate mu with sizes from the zeta law, others cancel at
+theta per lot, new limit orders join behind at lam, and at rate nu the quote
+stops being the best price for some other reason and is pulled. A print of
+size k with k <= a shortens the queue ahead; k > a fills the quote, and
+k >= a + 1 + b also empties the level. The chain is solved exactly for the
+probability of each ending (filled with the level left standing, filled with
+the level emptied) and for the expected life of the order. Every transition
+lowers a or moves b by one, so each row a is a tridiagonal system in b with a
+right-hand side from rows already solved: 61 banded solves for the whole
+61 x 61 table. A Monte Carlo walk of the same chain, a recursion for the case
+with no joins or cancels, and a product formula for one-lot prints check it
+in the tests.
+
+`examples/queue_chain.py` measures the same thing in the simulator. A probe
+places one lot at the best bid and the best ask, pulls it when someone
+improves the price, and rejoins on a random clock; its state is sampled four
+times a minute, and its payoff is the edge plus the one-minute mid move if it
+fills, zero if it is pulled. Fitted from the probe: nu 0.141 a minute with
+one-lot prints and 0.156 with ITCH sizes; the one-minute move after a fill is
+-0.04 ticks when the level survives and -0.61 (one lot) or -0.90 (ITCH sizes)
+when it empties. mu, lam and theta come straight from the book's parameters,
+nothing else is fitted. 400 one-hour sessions per world:
+
+| joined behind | fill, sim | fill, chain | cleared given fill, sim | chain |
+|---|---|---|---|---|
+| 1 lot, one-lot prints | 0.795 | 0.801 | 0.273 | 0.275 |
+| 3 lots, one-lot prints | 0.727 | 0.723 | 0.182 | 0.170 |
+| 1 lot, ITCH sizes | 0.725 | 0.737 | 0.368 | 0.365 |
+| 3 lots, ITCH sizes | 0.691 | 0.663 | 0.280 | 0.294 |
+
+![queue value, simulator against the chain](docs/queue_chain.png)
+
+The value of the resting lot (dots with clustered 2 se, lines from the chain)
+depends more on what is behind it than on what is ahead. With ITCH sizes a
+lot alone at its price is worth 0.14 ticks, a lot with three behind 0.33. In a
+queue of four, the front is worth 0.33 and the back 0.18, so a place at the
+front is worth about 0.15 ticks, between a quarter and a third of the half
+spread. With one-lot prints the same gap is 0.49 against 0.33. The chain is
+within 0.05 ticks on most cells. It runs low by up to 0.09 where others wait
+behind the quote, and on the lone ITCH-size lot (0.08 against 0.14), because it
+gives every fill one of two average markouts, while fills with a queue left
+behind them do better than the average standing fill.
+
+The rule built on it, `qv=QueueValue(...)` on the quoters, compares two
+choices: improve the spread (a new level, nothing ahead or behind) or step
+back to the best quote and join its queue. It takes whichever has the higher
+value per minute of order life (renewal-reward: expected payoff over expected
+time to fill or pull). Two earlier versions failed in a useful way. Ranking by
+value per order made GLFT step back until it hardly traded (26.5 fills an
+hour down to 1.3 with one-lot prints), because a deep order is cheap to leave
+sitting. Ranking by value per minute but allowing prices behind the best
+still stepped back too far (4.2 fills an hour, 7.7 ticks an hour lost): a fill there means the print already emptied the
+level in front, and the chain only knows whether the quote's own level
+emptied, so it scored those fills with the mild "level left standing"
+markout. The rule now never looks behind the best price. GLFT gamma 0.08
+alone, 2000 one-hour sessions per row, the same seeds in every row:
+
+| world | rule off | alone | rate | rate vs alone (se) | rate, 2 back | vs alone (se) | fills/h off, rate |
+|---|---|---|---|---|---|---|---|
+| one-lot prints | 12.58 | 11.69 | 11.77 | +0.09 (0.25) | 11.72 | +0.04 (0.27) | 26.5, 21.3 |
+| ITCH sizes | 3.29 | 5.18 | 5.32 | +0.14 (0.30) | 5.59 | +0.41 (0.37) | 26.1, 22.3 |
+| Hawkes and ITCH sizes | -27.31 | -3.86 | -4.74 | -0.89 (0.69) | -0.62 | +3.24 (0.98) | 30.8, 22.9 |
+
+Without being told any threshold, the rule makes almost the same choice as
+"alone": its fills per hour match and its P&L is within 1.3 standard errors
+of it in every world. The model says why the threshold sits at one lot. A
+quote that improves the spread starts at (0, 0), so the next print that
+reaches it empties its level unless someone joins behind first, and that
+fill carries the -0.90 markout. The extra +3.2 with two ticks of room under
+bursts is the second tick, not the model: "alone, 2 back" in the table above
+gets the same (+26.65 over the rule off, against +26.69 here). The chain has
+no Hawkes flow in it, so it cannot know where the next burst goes. The book
+page has the rule as "queue value per minute" on the last-share switch; its
+JS chain matches Python to 1e-12 and five reference worlds match 2000 Python
+sessions each.
+
 ## Latency
 
 So far a bot saw every change to the book the moment it happened, and its
