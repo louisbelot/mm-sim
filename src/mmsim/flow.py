@@ -98,14 +98,17 @@ class ZeroIntelligence:
                     weights.append(p.theta_at(i) * len(mine))
         return actions, weights
 
-    def _fire(self, action: tuple, rng: random.Random, ids: Iterator[int]):
+    def _fire(
+        self, action: tuple, rng: random.Random, ids: Iterator[int], law: Sizes | None = None
+    ):
         kind, arg = action
         if kind == _CANCEL:
             oid = rng.choice(arg)
             return lambda b: b.cancel(oid)
         oid = next(ids)
         if kind == _MARKET:
-            qty = 1 if self.sizes is None else self.sizes.draw(rng)
+            law = law or self.sizes
+            qty = 1 if law is None else law.draw(rng)
             return lambda b: b.submit(oid, arg, 0, qty, owner=self.owner, kind=OrderType.MARKET)
         lam = self._cum_lam[-1]
         i = 1 + bisect_right(self._cum_lam, rng.random() * lam, 0, len(self._cum_lam) - 1)
@@ -192,10 +195,45 @@ class HawkesFlow(ZeroIntelligence):
                 continue
             k = bisect_right(cum, u, 0, len(cum) - 1)
             kind, side = actions[k]
-            if kind == _MARKET:
-                self._s[:, side] += self.hawkes.alpha[:, side]
-                self.markets.append((self.t, side))
-            return elapsed, self._fire(actions[k], rng, ids)
+            law = self._hit(side, rng) if kind == _MARKET else None
+            return elapsed, self._fire(actions[k], rng, ids, law)
+
+    def _hit(self, side: Side, rng: random.Random) -> Sizes | None:
+        self._s[:, side] += self.hawkes.alpha[:, side]
+        self.markets.append((self.t, side))
+        return None
+
+
+class MarkedFlow(HawkesFlow):
+    def __init__(
+        self, params: CSTParams, hawkes: Hawkes, classes: Sequence[Sizes], owner: int = 0
+    ) -> None:
+        c = len(classes)
+        if hawkes.d != 2 * c:
+            raise ValueError("market orders need one dimension per side and size class")
+        ZeroIntelligence.__init__(self, params, owner)
+        self.hawkes = hawkes
+        self.classes = tuple(classes)
+        self.t = 0.0
+        self.markets: list[tuple[float, Side, int]] = []
+        self._s = np.zeros((2 * c, 2 * c))
+
+    def _rates(self, side: Side) -> np.ndarray:
+        c = len(self.classes)
+        rows = slice(side * c, (side + 1) * c)
+        return self.hawkes.mu[rows] + self._s[rows].sum(axis=1)
+
+    def _market_rate(self, side: Side) -> float:
+        return float(self._rates(side).sum())
+
+    def _hit(self, side: Side, rng: random.Random) -> Sizes:
+        lam = np.cumsum(self._rates(side))
+        k = int(np.searchsorted(lam, rng.random() * lam[-1], side="right"))
+        k = min(k, len(self.classes) - 1)
+        m = side * len(self.classes) + k
+        self._s[:, m] += self.hawkes.alpha[:, m]
+        self.markets.append((self.t, side, k))
+        return self.classes[k]
 
 
 class Resilient(ZeroIntelligence):
