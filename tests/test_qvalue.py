@@ -1,0 +1,115 @@
+import math
+import random
+
+import numpy as np
+import pytest
+
+from mmsim.qvalue import Queue, QueueValue
+from mmsim.sizes import Sizes
+
+ZETA = Sizes.zeta(2.7, 20)
+
+
+def walk(q, a, b, rng):
+    t = 0.0
+    while True:
+        rates = (q.mu, q.theta * a, q.theta * b, q.lam if b < q.n else 0.0, q.nu)
+        t += rng.expovariate(sum(rates))
+        u = rng.random() * sum(rates)
+        if u < rates[0]:
+            k = q.sizes.draw(rng)
+            if k <= a:
+                a -= k
+                continue
+            return ("clear" if k >= a + 1 + b else "stand"), t
+        u -= rates[0]
+        if u < rates[1]:
+            a -= 1
+        elif u < rates[1] + rates[2]:
+            b -= 1
+        elif u < rates[1] + rates[2] + rates[3]:
+            b += 1
+        else:
+            return "gone", t
+
+
+def test_rejects_bad_rates():
+    with pytest.raises(ValueError):
+        Queue(ZETA, 1.0, 1.0, 1.0, 0.0)
+    with pytest.raises(ValueError):
+        Queue(ZETA, -1.0, 1.0, 1.0, 1.0)
+
+
+def test_tail_of_the_size_law():
+    q = Queue(ZETA, 1.0, 0.0, 0.0, 1.0)
+    p = np.asarray(ZETA.pmf)
+    assert q.eats(0) == 1.0
+    assert q.eats(3) == pytest.approx(p[3:].sum(), abs=1e-15)
+    assert q.clears(5, 14) == pytest.approx(p[19], abs=1e-15)
+    assert q.clears(5, 15) == 0.0
+
+
+def test_unit_prints_alone_at_the_back():
+    mu, th, nu = 0.9, 0.7, 0.3
+    q = Queue(Sizes.unit(), mu, 0.0, th, nu)
+    stand, clear, life = q.outcomes
+    for a in range(6):
+        want = (
+            mu / (mu + nu) * math.prod((mu + th * j) / (mu + th * j + nu) for j in range(1, a + 1))
+        )
+        assert clear[a, 0] == pytest.approx(want, rel=1e-12)
+        assert stand[a, 0] == 0.0
+        reach = [
+            math.prod((mu + th * i) / (mu + th * i + nu) for i in range(j + 1, a + 1))
+            for j in range(a + 1)
+        ]
+        t = sum(r / (mu + th * j + nu) for j, r in enumerate(reach))
+        assert life[a, 0] == pytest.approx(t, rel=1e-12)
+
+
+def test_no_queue_dynamics_matches_recursion():
+    mu, nu, b = 1.3, 0.4, 3
+    q = Queue(ZETA, mu, 0.0, 0.0, nu)
+    stand, clear, life = q.outcomes
+    p = np.asarray(ZETA.pmf)
+    x = []
+    for a in range(30):
+        s = sum(p[k - 1] * x[a - k][0] for k in range(1, min(a, ZETA.cap) + 1))
+        c = sum(p[k - 1] * x[a - k][1] for k in range(1, min(a, ZETA.cap) + 1))
+        s += p[a:].sum() - p[a + b :].sum()
+        c += p[a + b :].sum()
+        x.append((mu / (mu + nu) * s, mu / (mu + nu) * c))
+        assert stand[a, b] == pytest.approx(x[a][0], rel=1e-10, abs=1e-15)
+        assert clear[a, b] == pytest.approx(x[a][1], rel=1e-10, abs=1e-15)
+
+
+@pytest.mark.parametrize("a,b", [(0, 0), (3, 1), (8, 0)])
+def test_matches_monte_carlo(a, b):
+    q = Queue(ZETA, 0.6, 1.8, 0.7, 0.5)
+    stand, clear, life = q.outcomes
+    rng = random.Random(7 + 10 * a + b)
+    n = 20_000
+    kinds, times = zip(*(walk(q, a, b, rng) for _ in range(n)), strict=True)
+    for kind, p in (("stand", stand[a, b]), ("clear", clear[a, b])):
+        hat = kinds.count(kind) / n
+        assert abs(hat - p) < 4 * math.sqrt(p * (1 - p) / n)
+    assert abs(np.mean(times) - life[a, b]) < 4 * np.std(times) / math.sqrt(n)
+
+
+def test_more_ahead_fills_less_and_more_behind_clears_less():
+    q = Queue(ZETA, 0.6, 1.8, 0.7, 0.5)
+    stand, clear, life = q.outcomes
+    fill = stand + clear
+    assert np.all(np.diff(fill, axis=0) < 0)
+    assert np.all(np.diff(clear, axis=1)[:, :-1] < 0)
+    assert q.fill(200, 200) == pytest.approx(fill[-1, -1])
+
+
+def test_value_splits_by_outcome():
+    q = Queue(ZETA, 0.6, 1.8, 0.7, 0.5)
+    stand, clear, life = q.outcomes
+    v = QueueValue(q, stand=-0.1, clear=-0.9)
+    assert v.value(0.5, 2, 1) == pytest.approx(0.4 * stand[2, 1] - 0.4 * clear[2, 1])
+    assert QueueValue(q, 0.0, 0.0).value(1.0, 4) == pytest.approx(q.fill(4))
+    assert v.rate(0.5, 2, 1) == pytest.approx(v.value(0.5, 2, 1) / life[2, 1])
+
