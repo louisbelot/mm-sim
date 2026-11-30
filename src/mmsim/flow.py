@@ -206,12 +206,18 @@ class HawkesFlow(ZeroIntelligence):
 
 class MarkedFlow(HawkesFlow):
     def __init__(
-        self, params: CSTParams, hawkes: Hawkes, classes: Sequence[Sizes], owner: int = 0
+        self,
+        params: CSTParams,
+        hawkes: Hawkes,
+        classes: Sequence[Sizes],
+        owner: int = 0,
+        *,
+        sizes: Sizes | None = None,
     ) -> None:
         c = len(classes)
         if hawkes.d != 2 * c:
             raise ValueError("market orders need one dimension per side and size class")
-        ZeroIntelligence.__init__(self, params, owner)
+        ZeroIntelligence.__init__(self, params, owner, sizes=sizes)
         self.hawkes = hawkes
         self.classes = tuple(classes)
         self.t = 0.0
@@ -233,7 +239,7 @@ class MarkedFlow(HawkesFlow):
         m = side * len(self.classes) + k
         self._s[:, m] += self.hawkes.alpha[:, m]
         self.markets.append((self.t, side, k))
-        return self.classes[k]
+        return self.classes[k] if self.sizes is None else self.sizes
 
 
 class Resilient(ZeroIntelligence):
