@@ -11,6 +11,7 @@ from .book import Book, Side
 from .detect import Filter
 from .hawkes import Hawkes, Tracker
 from .markout import Tape
+from .qvalue import QueueValue
 from .sim import Agent, Context, Print
 
 
@@ -93,6 +94,7 @@ class Quoter(Agent):
         widen: Widen | None = None,
         thin: int = 0,
         back: int = 1,
+        qv: QueueValue | None = None,
     ) -> None:
         self.size = size
         self.max_position = max_position
@@ -102,6 +104,7 @@ class Quoter(Agent):
         self.widen = widen
         self.thin = thin
         self.back = back
+        self.qv = qv
         self._oids: dict[Side, int | None] = {Side.BUY: None, Side.SELL: None}
 
     def targets(self, ctx: Context) -> tuple[int | None, int | None]:
@@ -134,7 +137,10 @@ class Quoter(Agent):
             w = self.widen.width(ctx)
             bid = None if bid is None else bid - w
             ask = None if ask is None else ask + w
-        if self.thin:
+        if self.qv is not None and ctx.mid is not None:
+            bid = self._by_value(ctx, Side.BUY, bid)
+            ask = self._by_value(ctx, Side.SELL, ask)
+        elif self.thin:
             bid = self._step_back(ctx, Side.BUY, bid)
             ask = self._step_back(ctx, Side.SELL, ask)
         if not self.inside:
@@ -160,6 +166,41 @@ class Quoter(Agent):
             px += away
         return px
 
+    def _by_value(self, ctx: Context, side: Side, px: int | None) -> int | None:
+        if px is None:
+            return None
+        away = -1 if side == Side.BUY else 1
+        best, top = px, -math.inf
+        for j in range(self.back + 1):
+            p = px + away * j
+            better, ahead, behind = self._place(ctx, side, p)
+            if better:
+                break
+            v = self.qv.rate(away * (p - ctx.mid), ahead, behind)
+            if v > top:
+                best, top = p, v
+        return best
+
+    def _place(self, ctx: Context, side: Side, px: int) -> tuple[int, int, int]:
+        better = ahead = behind = 0
+        mine = self._oids[side]
+        for lvl in ctx.book.levels(side):
+            if lvl.price == px:
+                past = False
+                for o in lvl.orders.values():
+                    if o.id == mine:
+                        past = True
+                    elif o.owner != ctx.owner:
+                        if past:
+                            behind += o.qty
+                        else:
+                            ahead += o.qty
+                break
+            if (lvl.price - px) * (1 if side == Side.BUY else -1) < 0:
+                break
+            better += sum(o.qty for o in lvl.orders.values() if o.owner != ctx.owner)
+        return better, ahead, behind
+
     def _quote(self, ctx: Context, side: Side, px: int | None) -> None:
         oid = self._oids[side]
         live = ctx.orders.get(oid)
@@ -184,8 +225,9 @@ class SymmetricQuoter(Quoter):
         *,
         thin: int = 0,
         back: int = 1,
+        qv: QueueValue | None = None,
     ) -> None:
-        super().__init__(size, max_position, keep, signal, inside, thin=thin, back=back)
+        super().__init__(size, max_position, keep, signal, inside, thin=thin, back=back, qv=qv)
         self.half_spread = half_spread
 
     def targets(self, ctx: Context) -> tuple[int | None, int | None]:
@@ -239,8 +281,9 @@ class GLFT(Quoter):
         widen: Widen | None = None,
         thin: int = 0,
         back: int = 1,
+        qv: QueueValue | None = None,
     ) -> None:
-        super().__init__(size, model.Q * size, keep, signal, inside, widen, thin, back)
+        super().__init__(size, model.Q * size, keep, signal, inside, widen, thin, back, qv)
         self.model = model
         self.bids, self.asks = model.quotes(math.inf)
 
