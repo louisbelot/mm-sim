@@ -156,3 +156,17 @@ def test_tracker_excess_is_zero_at_rest_and_follows_the_last_side():
     assert np.all(tr.excess(6.0) < e)
     with pytest.raises(ValueError):
         tr.update(4.0, 0)
+
+
+def test_beta_floor_binds_only_when_the_data_want_slower_kernels():
+    h = Hawkes.make([1.0, 0.8], [[2.0, 0.5], [0.4, 1.5]], 4.0)
+    times, marks = h.simulate(4000, random.Random(3))
+    free = fit(times, marks, 4000, 2)
+    floored = fit(times, marks, 4000, 2, min_beta=2.0)
+    assert np.allclose(floored.beta, free.beta, rtol=0.02)
+    assert floored.loglik(times, marks, 4000) == pytest.approx(
+        free.loglik(times, marks, 4000), abs=0.01
+    )
+    tight = fit(times, marks, 4000, 2, min_beta=8.0)
+    assert np.all(tight.beta >= 8.0 - 1e-9)
+    assert tight.loglik(times, marks, 4000) < free.loglik(times, marks, 4000)
