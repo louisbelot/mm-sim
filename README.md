@@ -694,7 +694,7 @@ The rule built on it, `qv=QueueValue(...)` on the quoters, compares two
 choices: improve the spread (a new level, nothing ahead or behind) or step
 back to the best quote and join its queue. It takes whichever has the higher
 value per minute of order life (renewal-reward: expected payoff over expected
-time to fill or pull). Two earlier versions failed in a useful way. Ranking by
+time to fill or pull). Two earlier versions failed. Ranking by
 value per order made GLFT step back until it hardly traded (26.5 fills an
 hour down to 1.3 with one-lot prints), because a deep order is cheap to leave
 sitting. Ranking by value per minute but allowing prices behind the best
@@ -722,6 +722,83 @@ no Hawkes flow in it, so it cannot know where the next burst goes. The book
 page has the rule as "queue value per minute" on the last-share switch; its
 JS chain matches Python to 1e-12 and five reference worlds match 2000 Python
 sessions each.
+
+### Do big prints cluster?
+
+The size law above draws every market order independently. Rambaldi, Bacry
+and Lillo (2016) found on equity data that volume cannot be treated as an
+independent mark: big and small orders excite each other differently.
+`examples/print_clusters.py` asks the same question of the six ITCH symbols,
+with a print counted as big when it is at least two mean limit orders (21.8%
+to 26.0% of prints, QQQ 9.4%).
+
+The plain table first, all six symbols pooled, by the time since the previous
+print:
+
+| gap | prints | P(big) | P(big), previous big | same side as previous |
+|---|---|---|---|---|
+| under 1 ms | 29,068 | 0.156 | 0.244 | 0.902 |
+| 1 to 100 ms | 14,283 | 0.244 | 0.318 | 0.736 |
+| 0.1 to 1 s | 17,233 | 0.209 | 0.261 | 0.630 |
+| 1 to 10 s | 20,304 | 0.238 | 0.278 | 0.558 |
+| over 10 s | 2,728 | 0.363 | 0.405 | 0.547 |
+
+A third of all prints come within a millisecond of the one before, nine in ten
+of those on the same side, and they are mostly small: the tail of one
+aggressive order or a quick follower. A print after ten quiet seconds is big
+more than a third of the time. At every gap a big print is more likely after a
+big one. A logistic regression of "big" on the previous print's size, its
+side and the gap bucket, with symbol and half-hour dummies as controls, gives
+a likelihood ratio of 1506.5 on 6 degrees of freedom; a previous big print
+multiplies the odds by 1.47 and a gap over ten seconds by 3.09 against one
+under a millisecond. The same regression with each symbol's sizes shuffled
+gives 8.0 (p 0.24), so the test does not find structure that is not there.
+
+Then the Hawkes version: four dimensions (buy small, buy big, sell small,
+sell big) against a two-dimensional fit with sizes drawn independently, which
+is nested in it (25 degrees of freedom). The first fit was wrong.
+Several kernels came out with decay rates of 0.003 to 0.015
+a second and large weights: a kernel with a memory of minutes is a slowly
+moving baseline, and the four-dimensional model was using its extra freedom
+to follow the intraday swing in the print rate. `hawkes.fit` now takes
+`min_beta`, and with kernels held to at most a second of memory:
+
+| symbol | prints | LR | offspring of a small print | of a big print | big share of offspring: small parent | big parent |
+|---|---|---|---|---|---|---|
+| CSCO | 4,008 | 293.9 | 0.42 | 0.62 | 0.14 | 0.18 |
+| INTC | 7,551 | 794.6 | 0.54 | 0.71 | 0.15 | 0.20 |
+| CMCSA | 4,420 | 923.6 | 0.36 | 0.76 | 0.18 | 0.27 |
+| MSFT | 17,320 | 1361.5 | 0.37 | 0.54 | 0.14 | 0.32 |
+| AAPL | 37,245 | 6638.1 | 0.45 | 0.75 | 0.14 | 0.28 |
+| QQQ | 13,078 | 21.9 | 0.41 | 0.70 | 0.06 | 0.20 |
+
+On every symbol a big print triggers more prints than a small one, and more
+of them big. Five of six reject independent sizes far beyond any threshold;
+QQQ does not (p 0.64), though its point estimates lean the same way.
+
+`MarkedFlow` puts this in the simulator: one Hawkes dimension per side and
+size class, the class picks the size law (one lot, or the ITCH law above two
+lots), and the class's column of the kernel is what gets excited. The kernel
+is the six symbols' floored fit averaged and made side-symmetric, with the
+simulator's time scale (beta 6 a minute) and base rates scaled so shares per
+minute match the book's mu. The control is the same flow with `sizes=` set to
+the overall mix: timing and sides follow the same law, but each size is drawn
+fresh, so the only thing removed is the link between a print's size and its
+history. GLFT gamma 0.08 alone, 2000 one-hour sessions each:
+
+| sizes | rule off | alone | value per minute | fills/h off | cleared, off |
+|---|---|---|---|---|---|
+| clustered | -3.71 | 3.23 | 3.26 | 29.9 | 53.0% |
+| redrawn | -3.32 | 3.54 | 3.79 | 29.4 | 51.7% |
+| clustered minus redrawn (se) | -0.39 (0.77) | -0.31 (0.62) | -0.54 (0.65) | | |
+
+Every difference is inside one standard error. The data say plainly that big
+prints cluster, and the simulator says it hardly matters to a one-lot
+market maker that quotes at the touch: the bursts and the size law do the
+damage, and the order in which the sizes come adds less than a tick an hour.
+Both last-share rules still gain about seven ticks an hour in either world.
+A quoter with a bigger size, or one that sits deeper in the book, is where
+the ordering should start to count, since only big prints reach it.
 
 ## Latency
 
