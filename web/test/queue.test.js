@@ -239,7 +239,7 @@ test("sessions with bursts, informed trading, big orders and the last-share rule
     const cfg = {
       glft: 0.08,
       as: game === "both" ? 0.003 : null,
-      thin: game === "last" ? 1 : 0,
+      thin: { last: 1, value: "value" }[game] ?? 0,
       hawkes: flags.includes("hawkes"),
       informed: flags.includes("informed"),
       sizes: flags.includes("sizes"),
