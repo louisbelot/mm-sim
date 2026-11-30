@@ -242,6 +242,20 @@ def test_marked_flow_sizes_follow_the_class_and_the_kernel_refits():
     assert np.allclose(g.branching, br, atol=0.08)
 
 
+def test_marked_flow_can_redraw_sizes_and_keep_the_classes():
+    h = Hawkes.make([0.4, 0.3, 0.4, 0.3], np.full((4, 4), 0.3), 6.0)
+    flow = MarkedFlow(SKY.scale(lam=3.0), h, Sizes.itch().split(2), sizes=Sizes.unit())
+    book, ids, rng = Book(), itertools.count(1), random.Random(2)
+    flow.seed(book, 1000, 1001, ids)
+    qty = []
+    while (step := flow.step(book, rng, 200.0 - flow.t, ids)) is not None:
+        ev = step[1](book)
+        if ev[0].type == EventType.ACCEPTED and ev[0].price == 0:
+            qty.append(ev[0].qty)
+    assert set(qty) == {1}
+    assert {k for _, _, k in flow.markets} == {0, 1}
+
+
 class Prints(Agent):
     def __init__(self):
         self.t = []
