@@ -49,6 +49,14 @@ class Sizes:
     def mean(self) -> float:
         return float(np.arange(1, self.cap + 1) @ np.asarray(self.pmf))
 
+    def split(self, at: int) -> tuple[Sizes, Sizes]:
+        p = np.asarray(self.pmf)
+        if not 1 < at <= self.cap or p[: at - 1].sum() == 0 or p[at - 1 :].sum() == 0:
+            raise ValueError("both sides of the split need mass")
+        low, high = p.copy(), p.copy()
+        low[at - 1 :], high[: at - 1] = 0, 0
+        return Sizes(tuple(low[: at - 1] / low.sum())), Sizes(tuple(high / high.sum()))
+
     def draw(self, rng: random.Random) -> int:
         return 1 + bisect_right(self._cum, rng.random() * self._cum[-1], 0, self.cap - 1)
 
