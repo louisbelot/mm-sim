@@ -11,13 +11,15 @@ export function others(book, side, px, owner) {
 }
 
 class Quoter {
-  constructor({ size = 1, maxPosition = null, keep = 0, inside = true, thin = 0, back = 1 } = {}) {
+  constructor(opts = {}) {
+    const { size = 1, maxPosition = null, keep = 0, inside = true, thin = 0, back = 1, qv = null } = opts
     this.size = size
     this.maxPosition = maxPosition
     this.keep = keep
     this.inside = inside
     this.thin = thin
     this.back = back
+    this.qv = qv
     this.ids = [null, null]
   }
 
@@ -35,7 +37,10 @@ class Quoter {
 
   requote(ctx) {
     let [bid, ask] = this.targets(ctx)
-    if (this.thin) {
+    if (this.qv !== null && ctx.mid !== null) {
+      bid = this.byValue(ctx, BUY, bid)
+      ask = this.byValue(ctx, SELL, ask)
+    } else if (this.thin) {
       bid = this.stepBack(ctx, BUY, bid)
       ask = this.stepBack(ctx, SELL, ask)
     }
@@ -59,6 +64,47 @@ class Quoter {
       px += away
     }
     return px
+  }
+
+  byValue(ctx, side, px) {
+    if (px === null) return null
+    const away = side === BUY ? -1 : 1
+    let best = px
+    let top = -Infinity
+    for (let j = 0; j <= this.back; j++) {
+      const p = px + away * j
+      const [better, ahead, behind] = this.place(ctx, side, p)
+      if (better) break
+      const v = this.qv.rate(away * (p - ctx.mid), ahead, behind)
+      if (v > top) {
+        best = p
+        top = v
+      }
+    }
+    return best
+  }
+
+  place(ctx, side, px) {
+    let better = 0
+    let ahead = 0
+    let behind = 0
+    const mine = this.ids[side]
+    for (const l of ctx.book.levels(side)) {
+      if (l.price === px) {
+        let past = false
+        for (const o of l.orders) {
+          if (o.id === mine) past = true
+          else if (o.owner !== ctx.owner) {
+            if (past) behind += o.qty
+            else ahead += o.qty
+          }
+        }
+        break
+      }
+      if ((l.price - px) * (side === BUY ? 1 : -1) < 0) break
+      for (const o of l.orders) if (o.owner !== ctx.owner) better += o.qty
+    }
+    return [better, ahead, behind]
   }
 
   quote(ctx, side, px) {
