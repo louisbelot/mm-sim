@@ -12,6 +12,7 @@ from mmsim.flow import CSTParams, HawkesFlow, ZeroIntelligence
 from mmsim.glft import Model
 from mmsim.hawkes import Hawkes
 from mmsim.informed import Fundamental, InformedTrader
+from mmsim.qvalue import Queue, QueueValue
 from mmsim.sim import Simulator
 from mmsim.sizes import Sizes
 
@@ -25,12 +26,34 @@ WORLDS = {
     "sizes": (False, False, True),
     "hawkes+sizes": (True, False, True),
 }
-GAMES = {**ENTRANTS, "last": {"glft": lambda: last(0.08)}}
+QV = {False: (0.141, -0.039, -0.613), True: (0.156, -0.044, -0.897)}
+STATES = ((0, 0), (1, 0), (3, 2), (7, 5), (60, 60))
+GAMES = {**ENTRANTS, "last": {"glft": None}, "value": {"glft": None}}
 STATS = ("pnl", "fills", "position", "front", "markout")
 
 
-def last(gamma):
-    return GLFT(Model(SIGMA, A, K, gamma, Q), keep=1, thin=1)
+def queue_rule(sizes):
+    law = SIZES if sizes else Sizes.unit()
+    nu, stand, clear = QV[sizes]
+    return QueueValue(Queue(law, SKY.mu / law.mean, SKY.lam[0], SKY.theta[0], nu), stand, clear)
+
+
+def make(game, name, sizes):
+    if game == "last":
+        return GLFT(Model(SIGMA, A, K, 0.08, Q), keep=1, thin=1)
+    if game == "value":
+        return GLFT(Model(SIGMA, A, K, 0.08, Q), keep=1, qv=queue_rule(sizes))
+    return GAMES[game][name]()
+
+
+def chain(sizes):
+    qv = queue_rule(sizes)
+    out = qv.queue.outcomes
+    return {
+        "qv": dict(zip(("nu", "stand", "clear"), QV[sizes], strict=True)),
+        "states": [[a, b, *(float(x[a, b]) for x in out)] for a, b in STATES],
+        "rate": qv.rate(0.5, 2, 1),
+    }
 
 
 def flow(hawkes, sizes=False):
@@ -57,7 +80,7 @@ def play(args):
     hawkes, informed, sizes = WORLDS[world]
     names = list(GAMES[game])
     random.Random(f"seats{seed}").shuffle(names)
-    agents = [GAMES[game][n]() for n in names]
+    agents = [make(game, n, sizes) for n in names]
     if informed:
         value = Fundamental(1.0, seed=2 * seed)
         agents.append(InformedTrader(value, 1.0, seed=2 * seed + 1))
@@ -85,7 +108,7 @@ if __name__ == "__main__":
         print("hawkes flow", hawkes)
         games = {}
         for world in WORLDS:
-            for game in ("glft", "both", "last"):
+            for game in ("glft", "both", "last", "value"):
                 jobs = [(world, game, s) for s in range(N)]
                 rows = list(pool.map(play, jobs, chunksize=50))
                 games[f"{world}/{game}"] = {
@@ -95,5 +118,11 @@ if __name__ == "__main__":
                 print(world, game, json.dumps(games[f"{world}/{game}"]))
 
     out = Path(__file__).resolve().parent.parent / "web" / "test" / "queue_reference.json"
-    ref = {"n": N, "hawkes": hawkes, "sizes": list(SIZES.pmf), "games": games}
+    ref = {
+        "n": N,
+        "hawkes": hawkes,
+        "sizes": list(SIZES.pmf),
+        "chain": {"one": chain(False), "itch": chain(True)},
+        "games": games,
+    }
     out.write_text(json.dumps(ref, indent=1) + "\n")
