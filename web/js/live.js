@@ -4,6 +4,7 @@ import { bars, color, lines } from "./chart.js"
 import { HawkesFlow, ZeroIntelligence, itchSizes, skyPerfect, symmetricHawkes } from "./cst.js"
 import { Fundamental, InformedTrader } from "./informed.js"
 import { open, session } from "./market.js"
+import { Queue, QueueValue } from "./qvalue.js"
 import { mulberry32 } from "./rng.js"
 import { histogram, mean, rank, sd } from "./stats.js"
 
@@ -15,8 +16,31 @@ export const A = 2.1
 export const K = 3.6
 export const Q = 5
 
+export const QV = {
+  one: { nu: 0.141, stand: -0.039, clear: -0.613 },
+  itch: { nu: 0.156, stand: -0.044, clear: -0.897 },
+}
+
+const rules = new Map()
+
+export function queueRule(sizes) {
+  if (!rules.has(sizes)) {
+    const sky = skyPerfect()
+    const pmf = sizes ? itchSizes().pmf : [1]
+    const mean = pmf.reduce((a, p, i) => a + (i + 1) * p, 0)
+    const { nu, stand, clear } = QV[sizes ? "itch" : "one"]
+    const queue = new Queue({ pmf, mu: sky.mu / mean, lam: sky.lam[0], theta: sky.theta[0], nu })
+    rules.set(sizes, new QueueValue(queue, stand, clear))
+  }
+  return rules.get(sizes)
+}
+
+const thinOf = (v) => (v === "value" ? "value" : [1, 2].includes(Number(v)) ? Number(v) : 0)
+
+const glftRule = (cfg) => (cfg.thin === "value" ? { qv: queueRule(cfg.sizes) } : { thin: cfg.thin ?? 0 })
+
 export const MAKERS = {
-  glft: (gamma, cfg) => () => new GLFT({ sigma: SIGMA, A, k: K, gamma, Q }, { keep: 1, thin: cfg.thin ?? 0 }),
+  glft: (gamma, cfg) => () => new GLFT({ sigma: SIGMA, A, k: K, gamma, Q }, { keep: 1, ...glftRule(cfg) }),
   as: (gamma) => () => new AvellanedaStoikov({ gamma, sigma: SIGMA, k: K, maxPosition: Q }),
 }
 
@@ -170,7 +194,7 @@ function page() {
       hawkes: params.get("flow") === "hawkes",
       informed: params.get("informed") === "on",
       sizes: params.get("sizes") === "itch",
-      thin: [1, 2].includes(Number(params.get("thin"))) ? Number(params.get("thin")) : 0,
+      thin: thinOf(params.get("thin")),
     },
   }
   const swatch = (name) => color(name === "as" ? "avs" : name)
@@ -397,7 +421,7 @@ function page() {
     reset()
   })
   $("thin").addEventListener("change", (e) => {
-    state.cfg.thin = Number(e.target.value)
+    state.cfg.thin = thinOf(e.target.value)
     reset()
   })
   for (const name of Object.keys(GAMMAS)) {
