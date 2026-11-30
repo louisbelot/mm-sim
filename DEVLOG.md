@@ -3112,3 +3112,146 @@ against a big print, so the value of a place in the queue can be measured on
 the book page and compared with their formula. After that, a rule that uses
 the size law directly: the probability that the next market order eats past
 the quote, given what sits ahead of and beside it.
+
+## 2026-11-29: what a place in the queue is worth, and whether big prints cluster
+
+Built:
+
+- `mmsim.qvalue`: `Queue`, a Markov chain on (a, b), the lots of others ahead
+  of a one-lot quote and behind it. Market orders arrive at mu with sizes from
+  a `Sizes` law, others cancel at theta per lot, limit orders join behind at
+  lam, and the quote is pulled at rate nu. `outcomes` returns three tables
+  over the 61 x 61 grid: the probability of a fill that leaves the level
+  standing, of a fill that empties it, and the expected life of the order.
+  Every move lowers a or shifts b by one, so the chain is solved row by row:
+  row a is a tridiagonal system in b whose right-hand side uses rows already
+  solved (`solve_banded`, 61 solves). `QueueValue` turns the two fill
+  probabilities into a value with two markouts, and `rate` divides by the
+  expected life.
+- A `qv=` option on every quoter (Python and JS): from the model's target,
+  look at the target and up to `back` ticks away, stop at the first price
+  that has others at a better price, and pick the price with the best value
+  per minute. `_place` counts others at better prices, ahead of the bot's own
+  order and behind it.
+- `examples/queue_chain.py`: a probe agent that joins the best bid and ask
+  with one lot, pulls it when the price is improved, samples its (a, b) four
+  times a minute, and scores each order by edge plus the one-minute move. The
+  chain's nu and the two markouts are fitted from it; then GLFT with the rule
+  against "off" and "alone".
+- `web/js/qvalue.js` (Thomas algorithm per row) and a "queue value per minute"
+  option on the book page's last-share switch, with the fitted constants.
+- `examples/queue_reference.py` now writes 20 setups (a "value" game in every
+  world) and the chain at five states for both size laws.
+
+Checks (pytest green, `npm test` 47 tests):
+
+- Chain: one-lot prints with nobody joining give the product formula for the
+  clear probability and the sum formula for the expected life to 1e-12; with
+  no joins or cancels the solver equals a direct recursion over a to 1e-10;
+  20,000 Monte Carlo walks of the same chain at three states agree on both
+  ending probabilities and the mean life within 4 se; more ahead fills less,
+  more behind clears less.
+- Rule: scripted books where improving and joining each win, never going
+  behind the best with `back=3`, and `_place` counting others before and
+  after the bot's own order.
+- JS: the chain equals Python to 1e-12 at five states and both size laws,
+  the constants on the page equal the ones Python used, all 20 setups match
+  2000 Python sessions on mean and sd within 4 se, and frame-by-frame play
+  equals one-shot play with the rule on. The 15 old setups came out
+  bit-identical after regenerating the reference.
+
+Measured, probe, 400 one-hour sessions per world:
+
+- nu 0.141 a minute (one-lot prints) and 0.156 (ITCH sizes). One-minute move
+  after a fill: -0.04 ticks when the level stands, -0.61 or -0.90 when it
+  empties.
+- Fill probability by queue joined, sim against chain, ITCH sizes: 1 lot
+  0.725 / 0.737, 2 lots 0.697 / 0.694, 3 lots 0.691 / 0.663. Clear given fill:
+  0.368 / 0.365, 0.326 / 0.320, 0.280 / 0.294.
+- Value by state, ITCH sizes: alone 0.137 (chain 0.077), three behind 0.326
+  (0.320), three ahead 0.180 (0.157). Front of a four-lot queue minus back:
+  0.15 ticks. One-lot prints: 0.486 against 0.331.
+
+Measured, GLFT gamma 0.08 alone, 2000 sessions, paired against "alone":
+rate +0.09 (0.25) one-lot, +0.14 (0.30) ITCH sizes, -0.89 (0.69) Hawkes and
+ITCH sizes; with two ticks of room +0.04, +0.41 and +3.24 (0.98).
+
+Design notes:
+
+- I could not read Moallemi and Yuan's paper on this run (both copies refused
+  the connection), so the chain is built for this simulator from its own
+  primitives and the README says so.
+- Value per order was the wrong objective: it made GLFT step back until it
+  traded 1.3 times an hour. Renewal-reward (value over expected life) is the
+  rate a quoter earns by placing the same kind of order over and over.
+- Prices behind the best broke the chain: a fill there means the print
+  already emptied the level in front, which the chain scores as "standing".
+  With those prices allowed the rule lost 7.7 ticks an hour. The rule now
+  only chooses between improving and joining the best, which is the decision
+  the thin rule makes, and it makes it the same way.
+- The chain is low where others wait behind the quote because it uses one
+  average markout per ending. A markout that depends on b would fix it.
+
+Then the second question: are big prints clustered?
+
+Built:
+
+- `Sizes.split(at)`: the law conditioned below and at or above a size.
+- `MarkedFlow`: a `HawkesFlow` with one dimension per side and size class.
+  The side's market order rate is the sum of its class intensities; when a
+  market order fires, the class is drawn in proportion to them, its column of
+  the kernel is excited, and the size comes from the class law (or from
+  `sizes=` for the control that redraws every size). `HawkesFlow.step` now
+  calls `_hit` for the excitation, so the subclass only overrides that; the
+  random draws of the old flows are unchanged and their reference sessions
+  came out bit-identical.
+- `hawkes.fit(..., min_beta=)`: a floor on the decay rates through L-BFGS-B
+  bounds on log beta.
+- `examples/print_clusters.py`: the gap table, the logistic test with a
+  shuffled control, the floored 4D-against-2D Hawkes test, and GLFT on the
+  fitted marked flow against the same flow with sizes redrawn.
+
+Checks:
+
+- Split: the low side of the ITCH law at 2 is the unit law, the mixture of
+  the two sides gives back the mean, draws from the high side are all 2 or
+  more.
+- Marked flow on a deep book over 2000 minutes: every one-lot print is in the
+  small class and every bigger one in the big class, class counts are within
+  4 sd of the stationary rates (exact Hawkes count variance), and a 4D refit
+  recovers the 4 x 4 branching matrix within 0.08. With `sizes=` every print
+  takes the override and both classes still occur.
+- The floor leaves the fit alone when the data do not push against it (same
+  loglik to 0.01) and binds and costs likelihood when it does.
+- Logistic test on shuffled sizes: LR 8.0 on 6 df (p 0.24).
+
+Measured on ITCH (six symbols, 83,616 prints): see the README tables. In
+short, size depends on history (LR 1506.5 on 6 df; previous big odds x1.47;
+a gap over 10 s x3.09 against under 1 ms), and with kernels floored at one
+second a big print has 0.54 to 0.76 offspring against 0.36 to 0.54 for a
+small one, with a larger big share, on all six symbols. QQQ alone does not
+reject in the Hawkes test (p 0.64).
+
+Measured, GLFT gamma 0.08 alone on the fitted marked flow, 2000 sessions:
+rule off -3.71 clustered against -3.32 redrawn, alone 3.23 against 3.54,
+value per minute 3.26 against 3.79; differences -0.39 (0.77), -0.31 (0.62),
+-0.54 (0.65). Both rules gain about +7 in either world.
+
+Design notes:
+
+- The unfloored 4D fits had kernels with decay rates of 0.003 to 0.015 a
+  second and weights up to 0.69. They were following the intraday rate, which
+  the extra dimensions let them do, and the pooled kernel built from them had
+  sell prints exciting buys more than buys did. A GLFT run on that kernel
+  looked 12.5 ticks an hour better than on the 2D fit; that comparison was
+  thrown away. The floor of one second is a judgement call: real clusters on
+  these symbols live in milliseconds (fitted betas in the thousands a second).
+- The logistic test does not need a timing model at all, which is why it is
+  the main evidence; the Hawkes test is there for the offspring structure the
+  simulator needs.
+- The control redraws sizes from the overall mix instead of fitting a 2D
+  model, so the timing and side process is the same law in both arms.
+
+Next: the marked flow on the book page (JS port, reference sessions), a
+queue-value markout that depends on the queue left behind the fill, and a
+GLFT-aware version of the improve-or-join choice.
