@@ -201,7 +201,7 @@ def _score(mu, alpha, beta, own, T):
     return float(ll), g_mu, g_a, g_b
 
 
-def fit(times: np.ndarray, marks: np.ndarray, T: float, d: int) -> Hawkes:
+def fit(times: np.ndarray, marks: np.ndarray, T: float, d: int, min_beta: float = 0.0) -> Hawkes:
     own = [times[marks == i] for i in range(d)]
     n = np.array([len(x) for x in own], dtype=float)
     dd = d * d
@@ -219,5 +219,8 @@ def fit(times: np.ndarray, marks: np.ndarray, T: float, d: int) -> Hawkes:
         )
         return -ll, -grad
 
-    res = minimize(f, x0, jac=True, method="L-BFGS-B")
+    floor = (None, None) if min_beta <= 0 else (math.log(min_beta), None)
+    bounds = [(None, None)] * (d + dd) + [floor] * dd
+    x0[d + dd :] = np.maximum(x0[d + dd :], floor[0] or -np.inf)
+    res = minimize(f, x0, jac=True, method="L-BFGS-B", bounds=bounds)
     return Hawkes(*unpack(res.x))
