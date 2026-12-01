@@ -723,6 +723,102 @@ page has the rule as "queue value per minute" on the last-share switch; its
 JS chain matches Python to 1e-12 and five reference worlds match 2000 Python
 sessions each.
 
+### Markouts by the queue left behind, and an inventory-aware choice
+
+The two-markout chain gives every fill that leaves its level standing the same
+average move. But a fill with one lot left behind it is close to a fill that
+emptied the level, and a fill with five lots behind it is not. The probe now
+records `Fill.left` (others still at the price right after the fill), and
+`Queue.left(top)` solves the same chain for the distribution of that number at
+fill time, bucketed 0, 1, ..., top-1 and top or more. A print of size k that
+reaches the quote from state (a, b) leaves max(a + b + 1 - k, 0) lots, so each
+bucket's immediate term is one entry of the size law, and the solve is the same
+61 banded systems with top + 1 right-hand sides. `top=1` gives back the old
+(cleared, standing) pair bit for bit; the tests also check a direct recursion
+for the case with no joins or cancels and a Monte Carlo walk of the chain.
+
+`examples/queue_left.py`, 400 one-hour probe sessions per world, one-minute
+move after the fill by lots left (ticks, se in brackets):
+
+| lots left | 0 | 1 | 2 | 3 | 4+ |
+|---|---|---|---|---|---|
+| one-lot prints | -0.613 (0.014) | -0.155 (0.009) | -0.006 (0.008) | +0.059 (0.009) | +0.067 (0.008) |
+| ITCH sizes | -0.897 (0.022) | -0.136 (0.015) | -0.012 (0.015) | -0.013 (0.018) | +0.077 (0.017) |
+
+![markout by the queue left behind](docs/queue_left.png)
+
+The move is monotone in the queue left: one lot behind costs a quarter (one-lot
+prints) to a sixth (ITCH sizes) of an emptied level, two lots is already flat, and with three or more the
+price drifts slightly in the quote's favour. `LeftValue(queue, moves)` prices
+a resting lot with one markout per bucket. On the 16 cells with a, b in 0..3
+it brings the one-lot chain from an rms error of 0.054 ticks (chi-squared
+217.8) to 0.037 (87.4); with ITCH sizes from 0.035 (28.2) to 0.031 (25.8).
+Most of the old gap where others wait behind the quote is gone. The lone ITCH
+lot is still low (0.07 against 0.14 simulated), so something other than the
+queue left is at work there.
+
+The better markouts change no decision. GLFT with `LeftValue` made exactly the
+same quotes as with the two-markout rule, in every session of every world
+below. The boundary table shows why: the decision is "improve a spread that
+is s ticks wide, or join the best queue of a lots", and the two models put the
+switch point at the same a except in one corner (one-lot prints, a 2-tick
+spread, 30 against 39 lots), a queue that almost never happens.
+
+The other half of the question was the inventory. GLFT's value function
+gives the certainty equivalent of holding q lots, theta(q) = log(v_q) / k, and
+its quotes are delta_b(q) = base + theta(q) - theta(q + 1) (same for the ask
+with q - 1). So the value of a fill to GLFT is the edge plus the change in
+theta, and the HJB weights an intensity lambda by (1 - exp(-gamma x)) / gamma
+of that value rather than by the value itself. `GLFT(..., hjb=True)` adds
+theta(q +- 1) - theta(q) to the edge the rule sees, and `LeftValue(...,
+gamma=)` applies the HJB payoff to each bucket. The test checks the identity
+carry = base - delta(q) against the model's own quotes.
+
+Longest queue at the best bid that the rule still joins instead of improving,
+ITCH sizes (60 is the grid cap):
+
+| spread inside the mid | two markouts | by lots left | HJB, q = -4 | -2 | 0 | +2 | +4 |
+|---|---|---|---|---|---|---|---|
+| 0.5 (2-tick spread) | 60 | 60 | 11 | 44 | 60 | 60 | 60 |
+| 1.0 | 8 | 8 | 3 | 4 | 10 | 45 | 60 |
+| 1.5 | 3 | 3 | 1 | 2 | 3 | 4 | 8 |
+
+That is the behaviour one would want: short four lots, the bot improves a
+2-tick spread rather than join a queue longer than 11 lots; long four, it
+joins anything. GLFT
+gamma 0.08 alone, 2000 one-hour sessions per row, same seeds:
+
+| world | rule | pnl/h | vs off (se) | vs rate (se) | fills/h | fills that empty the level |
+|---|---|---|---|---|---|---|
+| one-lot prints | off | 12.58 | +0.00 (0.00) | +0.81 (0.33) | 26.5 | 18.1% |
+| one-lot prints | alone | 11.69 | -0.89 (0.32) | -0.09 (0.25) | 21.3 | 1.3% |
+| one-lot prints | rate | 11.77 | -0.81 (0.33) | +0.00 (0.00) | 21.3 | 1.9% |
+| one-lot prints | left | 11.77 | -0.81 (0.33) | +0.00 (0.00) | 21.3 | 1.9% |
+| one-lot prints | hjb | 11.57 | -1.00 (0.33) | -0.20 (0.17) | 21.4 | 1.8% |
+| one-lot prints | hjb, 2 back | 11.75 | -0.83 (0.32) | -0.02 (0.23) | 21.4 | 1.3% |
+| ITCH sizes | off | 3.29 | +0.00 (0.00) | -2.04 (0.46) | 26.1 | 38.1% |
+| ITCH sizes | alone | 5.18 | +1.89 (0.45) | -0.14 (0.30) | 22.1 | 30.2% |
+| ITCH sizes | rate | 5.32 | +2.04 (0.46) | +0.00 (0.00) | 22.3 | 30.0% |
+| ITCH sizes | left | 5.32 | +2.04 (0.46) | +0.00 (0.00) | 22.3 | 30.0% |
+| ITCH sizes | hjb | 5.43 | +2.15 (0.46) | +0.11 (0.11) | 22.3 | 29.9% |
+| ITCH sizes | hjb, 2 back | 5.65 | +2.36 (0.46) | +0.33 (0.36) | 22.2 | 29.1% |
+| Hawkes and ITCH sizes | off | -27.31 | +0.00 (0.00) | -22.56 (1.21) | 30.8 | 65.0% |
+| Hawkes and ITCH sizes | alone | -3.86 | +23.45 (1.20) | +0.89 (0.69) | 22.5 | 55.8% |
+| Hawkes and ITCH sizes | rate | -4.74 | +22.56 (1.21) | +0.00 (0.00) | 22.9 | 55.7% |
+| Hawkes and ITCH sizes | left | -4.74 | +22.56 (1.21) | +0.00 (0.00) | 22.9 | 55.7% |
+| Hawkes and ITCH sizes | hjb | -4.39 | +22.92 (1.20) | +0.36 (0.32) | 22.8 | 55.4% |
+| Hawkes and ITCH sizes | hjb, 2 back | -0.83 | +26.48 (1.20) | +3.92 (1.00) | 20.8 | 51.3% |
+
+The inventory-aware rule moves P&L by a fraction of a tick an hour, within
+1.2 standard errors of the plain rate in every world. It changes the boundary
+a lot but the decisions very little: in 40 one-hour sessions with ITCH sizes
+the rule was asked 181,074 times and the two versions disagreed 18 times.
+GLFT already prices the inventory into its target. When it is long, its bid
+sits behind the best and there is no improve-or-join choice on that side;
+the boundary only moves at large short positions with long queues, and the
+bot rarely gets there. The +3.92 for "hjb, 2 back" under bursts is the second
+tick again: "alone, 2 back" gets the same gain over "off".
+
 ### Do big prints cluster?
 
 The size law above draws every market order independently. Rambaldi, Bacry
@@ -3833,6 +3929,90 @@ Bug found on the way: with zero latency, two makers at their limits could dump
 into each other's freshly reposted bids forever, a hot potato with no clock
 running, and the limit-6 runs hung. The one-minute cool-off after a dump fixes
 it; a test runs the seed that hung.
+
+## A market of agents
+
+Every flow so far has one kind of trader in it, plus whatever the experiment
+adds. `mmsim.abm` builds a market from populations, in the spirit of ABIDES,
+on top of the zero-intelligence flow, which plays the noise traders:
+
+- `Value`: fundamentalists. They see the shared `Fundamental` (a random walk,
+  1 tick per root minute here) plus their own noise and send an IOC limit at
+  value minus edge, so they sweep the book up to their price and never rest.
+- `Momentum`: two exponential averages of the mid on the trader's own arrival
+  times (alpha = 1 - exp(-dt / tau), so irregular sampling is handled
+  exactly), and a market order when fast minus slow passes a threshold.
+- `Metaorders`: an institution population. Metaorders start at a rate, with
+  a random side and a Pareto size P(L >= l) = l^-alpha, and each is worked
+  as one-lot market orders at its own child rate. Lillo, Mike and Farmer
+  (2005) tie alpha to the long memory of trade signs.
+- `InformedTrader`: the existing one, on the same fundamental as `Value`.
+
+`mmsim.facts` measures what the literature calls stylized facts (Cont 2001,
+Bouchaud, Bonart, Donier and Gould 2018): the spread distribution, the
+autocorrelation of trade signs and of absolute one-second returns, the
+signature plot (variance per minute against the sampling interval), excess
+kurtosis of one-minute returns and a Hill estimate of their tail. `measure`
+takes plain arrays, so the ITCH day goes through the same code as the
+simulator: spreads sampled every second from the top of book, market order
+signs from the calibration pass, mid in ticks.
+
+`examples/agent_market.py`, 16 simulated days of 380 minutes per mix, each
+population added alone to the noise traders and then all together, next to
+three real days:
+
+| market | prints/day | 1-tick share | sign acf, lag 1 / 10 / 100 | abs-return acf, lag 1 / 10 | variance per minute, 1 s / 5 min | kurtosis | Hill tail |
+|---|---|---|---|---|---|---|---|
+| zero intelligence | 726 | 0.74 | -0.00 / 0.00 / -0.01 | 0.05 / 0.03 | 1.43 / 0.98 | 5.0 | 3.37 |
+| + value | 1096 | 0.64 | 0.11 / 0.05 / 0.01 | 0.05 / 0.03 | 2.75 / 1.58 | 3.4 | 3.58 |
+| + momentum | 1397 | 0.59 | 0.19 / 0.16 / 0.05 | 0.05 / 0.04 | 3.89 / 5.78 | 3.1 | 3.28 |
+| + metaorders | 1017 | 0.68 | 0.07 / 0.04 / 0.00 | 0.07 / 0.04 | 2.51 / 2.18 | 6.7 | 3.59 |
+| + informed | 871 | 0.70 | 0.03 / 0.02 / -0.00 | 0.05 / 0.03 | 1.77 / 1.13 | 3.9 | 3.52 |
+| all five | 2302 | 0.45 | 0.11 / 0.09 / -0.00 | 0.07 / 0.04 | 12.73 / 11.29 | 4.6 | 2.91 |
+| CSCO | 4008 | 1.00 | 0.43 / -0.00 / -0.02 | 0.10 / 0.08 | 3.76 / 3.44 | 7.2 | 5.55 |
+| INTC | 7551 | 1.00 | 0.43 / 0.00 / 0.00 | 0.13 / 0.08 | 6.14 / 8.16 | 5.4 | 4.23 |
+| MSFT | 17320 | 0.79 | 0.33 / 0.04 / 0.00 | 0.21 / 0.17 | 26.88 / 40.53 | 2.6 | 2.15 |
+
+![stylized facts of the agent mixes against three ITCH days](docs/agent_market.png)
+
+Each population leaves its own mark. Value traders pull the mid back toward
+the fundamental, so variance per minute falls from 2.75 at one second to
+1.58 at five minutes (mean reversion), and they add sign memory because they
+keep buying while the price is below value. Momentum traders do the
+opposite: their signal persists, so signs stay correlated out to lag 100
+(0.05) and variance grows with the interval (3.89 to 5.78), the mark of a
+trending price. Metaorders give the fattest tails (kurtosis 6.7) and a sign
+correlation that decays slowly but stays small, because the noise traders'
+1.9 market orders a minute swamp the children. Informed traders at this
+rate change little.
+
+None of the mixes looks like the real days yet. CSCO and INTC have a lag-one
+sign correlation of 0.43 that is gone by lag 10, which is bursts (one
+aggressor followed by others within milliseconds) rather than long memory;
+the simulated mixes have it the other way round, small at lag one and slow to
+decay. Spreads are also too wide: CSCO is at one tick 99.6% of the time, the
+noise traders alone 74%. Calibrating the mix, with the Hawkes noise flow
+from earlier sections in place of the Poisson one, is the next step.
+
+What each population does to a market maker, GLFT gamma 0.08 added to each
+mix, 1000 one-hour sessions (the markout includes the edge):
+
+| market | pnl/h (se) | fills/h | one-minute markout per fill |
+|---|---|---|---|
+| zero intelligence | 12.45 (0.34) | 26.6 | +0.646 |
+| + value | 3.35 (0.48) | 40.2 | +0.571 |
+| + momentum | -74.92 (1.73) | 47.5 | +0.568 |
+| + metaorders | 7.46 (0.80) | 37.5 | +0.608 |
+| + informed | 12.81 (0.37) | 32.3 | +0.644 |
+| all five | -2.21 (1.44) | 115.4 | +0.561 |
+
+Value traders cost GLFT 9 ticks an hour against the noise-only market: they
+trade when the book is away from value, which is when resting quotes are
+stale. Momentum traders cost 87 even though the one-minute markout
+per fill barely moves (0.65 to 0.57). The loss is in the inventory: the
+trend they create runs for minutes, and GLFT gets lifted all the way up a
+rise and is left holding the short. The informed traders at 0.5 a minute are lost in the noise
+here, and the metaorders cost 5.
 
 ## A market maker against an adversary
 
