@@ -3255,3 +3255,123 @@ Design notes:
 Next: the marked flow on the book page (JS port, reference sessions), a
 queue-value markout that depends on the queue left behind the fill, and a
 GLFT-aware version of the improve-or-join choice.
+
+## 2026-12-01: markouts by the queue left behind, and a market of agents
+
+Built:
+
+- `Queue.left(top)`: the queue chain solved for the number of others left at
+  the quote's price when it fills, bucketed 0 to top-1 and top or more. A
+  print of size k from (a, b) leaves max(a + b + 1 - k, 0), so each bucket's
+  immediate term is one entry of the size law (the top bucket a difference of
+  tails). `outcomes` and `left` now share `_solve`, which takes the immediate
+  right-hand side per row; `outcomes` came out bit-identical.
+- `LeftValue(queue, moves, gamma=0)`: one markout per bucket, and the HJB
+  payoff (1 - exp(-gamma x)) / gamma per bucket when gamma > 0. Same
+  `value` / `rate` interface as `QueueValue`, so the quoters take either.
+- `Quoter.carry(ctx, side)`, zero by default; `GLFT(hjb=True)` returns
+  theta(q +- 1) - theta(q) with theta = log(v) / k from the model's own value
+  function, and the rule adds it to the edge.
+- `examples/queue_chain.py`: the probe keeps `Fill.left`.
+- `examples/queue_left.py`: markouts by lots left, the chain with two
+  markouts and with one per bucket against the simulator's cell values, the
+  improve-or-join boundary by spread and position, and six GLFT rules.
+
+Checks:
+
+- `left(1)` equals (cleared, standing) exactly; the buckets sum to the fill
+  probability to 1e-14; a direct recursion with no joins or cancels matches
+  to 1e-10; 20,000 Monte Carlo walks at two states match every bucket within
+  4 se.
+- `LeftValue` with the same move in every standing bucket equals
+  `QueueValue` to 1e-12; the gamma payoff matches the formula and tends to
+  the linear value as gamma goes to 0.
+- carry = base - delta(q) against GLFT's own bid and ask at every inventory,
+  and the bid carry at q equals the ask carry at -q.
+
+Measured, probe, 400 one-hour sessions per world. One-minute move after a
+fill by lots left 0 / 1 / 2 / 3 / 4+: one-lot prints -0.613, -0.155, -0.006,
++0.059, +0.067; ITCH sizes -0.897, -0.136, -0.012, -0.013, +0.077 (se 0.01
+to 0.02). Chain against the simulator on the 16 cells a, b in 0..3: one-lot
+rms 0.054 -> 0.037 ticks (chi-squared 217.8 -> 87.4), ITCH sizes 0.035 ->
+0.031 (28.2 -> 25.8). The lone ITCH lot is still low, 0.07 against 0.14.
+
+Measured, GLFT gamma 0.08 alone, 2000 sessions per row: `LeftValue` made the
+same quotes as `QueueValue` in every session of all three worlds. The HJB
+version against the plain rate: -0.20 (0.17) one-lot, +0.11 (0.11) ITCH
+sizes, +0.36 (0.32) Hawkes and sizes. With two ticks of room under bursts
++3.92 (1.00), the same second-tick gain "alone, 2 back" had. In 40 ITCH-size
+sessions the rule ran 181,074 times and the HJB version disagreed 18 times.
+
+Design notes:
+
+- The boundary table is the clearest output: the longest queue at the best
+  that the rule still joins rather than improving. HJB moves it hard with
+  inventory (2-tick spread, ITCH sizes: 11 lots at q = -4, the 60 cap from
+  q = -1 up), the markout buckets barely at all.
+- The HJB term matters little in sessions because GLFT has already put the
+  inventory into the target price: on the side it does not want filled the
+  target is behind the best and the rule has nothing to choose.
+- I kept `QueueValue` as it is because the book page's JS port and its 20
+  reference setups use it; `LeftValue` is Python only for now.
+
+Then the second piece: a market made of agents.
+
+Built:
+
+- `mmsim.abm`: `Value` (fundamentalists: see the shared `Fundamental` plus
+  noise, send an IOC limit at value minus edge, so they sweep up to their
+  price and never rest), `Momentum` (two continuous-time EWMAs of the mid on
+  irregular arrival times, market order when fast minus slow passes a
+  threshold), and `Metaorders` (a population that starts metaorders at a
+  rate, with Pareto sizes P(L >= l) = l^-alpha, random side, and executes
+  them as one-lot market orders at a per-order child rate; one timer for the
+  superposition). The noise traders are the existing zero-intelligence flow,
+  the informed traders the existing `InformedTrader`.
+- `mmsim.facts`: `Recorder` (prints and a spread sample every second), acf,
+  trade signs, grid returns, the signature (variance per minute by sampling
+  interval), excess kurtosis, the Hill estimator, a log-log slope, and
+  `measure`, which takes plain arrays so the ITCH day goes through the same
+  code as the simulator.
+- `examples/agent_market.py`: facts for six mixes (16 days of 380 minutes
+  each) next to CSCO, INTC and MSFT, a chart, and GLFT's P&L in each mix.
+
+Checks:
+
+- Value sweeps a scripted book up to value minus edge (13 lots at edge 1,
+  11 at edge 3) and never leaves an order resting; inside its edge it does
+  nothing.
+- Momentum's step response is exp(-dt/slow) - exp(-dt/fast) to 1e-12, and on
+  a linear trend sampled every dt its signal converges to the exact discrete
+  lag difference dt / (exp(dt/tau) - 1).
+- Pareto draws match l^-alpha at five sizes within 4 se and respect the cap;
+  metaorder children all reach the book.
+- Facts: AR(1) acf, a flat signature for a random walk, Gaussian and Laplace
+  kurtosis, Hill on a Pareto sample within 5%, exact slope on a power law.
+
+Measured, 16 days of 380 minutes per mix and three ITCH days: see the README
+table. Value traders make the mid mean-revert (variance per minute 2.75 at 1 s,
+1.58 at 5 min) and momentum traders make it trend (3.89 to 5.78, sign acf
+0.05 at lag 100); metaorders give kurtosis 6.7. Real CSCO and INTC have sign
+acf 0.43 at lag 1 and 0.00 at lag 10, and one-tick spreads 99.6% and 100% of
+the time; no mix gets either.
+
+GLFT gamma 0.08 in each mix, 1000 sessions: noise only 12.45 (0.34), value
+3.35, momentum -74.92 (1.73), metaorders 7.46, informed 12.81, all five
+-2.21 (1.44). Momentum's loss is inventory, not fills: the one-minute markout
+per fill only drops from 0.65 to 0.57.
+
+Design notes:
+
+- Populations instead of one agent per trader: one timer per population, the
+  same law, and a day of all five takes 1.4 s.
+- The informed trader shares the fundamental with the value traders, so the
+  "all five" market has one truth.
+- Sign acf is invariant to flipping every sign, so the ITCH sides can go in
+  with either convention.
+- The chart's three real days only differ by shade; worth separate dashes
+  next time the chart is redrawn.
+
+Next: calibrate the mix to the ITCH day (simulated method of moments on the
+facts above, with the Hawkes noise flow so lag-one sign correlation and the
+one-tick spread can come out right), then the marked flow on the book page.
