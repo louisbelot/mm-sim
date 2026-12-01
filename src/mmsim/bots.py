@@ -11,7 +11,7 @@ from .book import Book, Side
 from .detect import Filter
 from .hawkes import Hawkes, Tracker
 from .markout import Tape
-from .qvalue import QueueValue
+from .qvalue import LeftValue, QueueValue
 from .sim import Agent, Context, Print
 
 
@@ -94,7 +94,7 @@ class Quoter(Agent):
         widen: Widen | None = None,
         thin: int = 0,
         back: int = 1,
-        qv: QueueValue | None = None,
+        qv: QueueValue | LeftValue | None = None,
     ) -> None:
         self.size = size
         self.max_position = max_position
@@ -109,6 +109,9 @@ class Quoter(Agent):
 
     def targets(self, ctx: Context) -> tuple[int | None, int | None]:
         raise NotImplementedError
+
+    def carry(self, ctx: Context, side: Side) -> float:
+        return 0.0
 
     def fair(self, ctx: Context) -> float | None:
         mid = ctx.mid
@@ -176,7 +179,7 @@ class Quoter(Agent):
             better, ahead, behind = self._place(ctx, side, p)
             if better:
                 break
-            v = self.qv.rate(away * (p - ctx.mid), ahead, behind)
+            v = self.qv.rate(away * (p - ctx.mid) + self.carry(ctx, side), ahead, behind)
             if v > top:
                 best, top = p, v
         return best
@@ -225,7 +228,7 @@ class SymmetricQuoter(Quoter):
         *,
         thin: int = 0,
         back: int = 1,
-        qv: QueueValue | None = None,
+        qv: QueueValue | LeftValue | None = None,
     ) -> None:
         super().__init__(size, max_position, keep, signal, inside, thin=thin, back=back, qv=qv)
         self.half_spread = half_spread
@@ -281,18 +284,31 @@ class GLFT(Quoter):
         widen: Widen | None = None,
         thin: int = 0,
         back: int = 1,
-        qv: QueueValue | None = None,
+        qv: QueueValue | LeftValue | None = None,
+        hjb: bool = False,
     ) -> None:
         super().__init__(size, model.Q * size, keep, signal, inside, widen, thin, back, qv)
         self.model = model
+        self.hjb = hjb
         self.bids, self.asks = model.quotes(math.inf)
+        self.theta = np.log(model.v(math.inf)) / model.k
+
+    def _index(self, ctx: Context) -> int:
+        Q = self.model.Q
+        return Q + min(max(round(ctx.position / self.size), -Q), Q)
+
+    def carry(self, ctx: Context, side: Side) -> float:
+        if not self.hjb:
+            return 0.0
+        i = self._index(ctx)
+        j = i + 1 if side == Side.BUY else i - 1
+        return float(self.theta[j] - self.theta[i])
 
     def targets(self, ctx: Context) -> tuple[int | None, int | None]:
         s = self.fair(ctx)
         if s is None:
             return None, None
-        Q = self.model.Q
-        i = Q + min(max(round(ctx.position / self.size), -Q), Q)
+        i = self._index(ctx)
         db, da = self.bids[i], self.asks[i]
         bid = None if math.isnan(db) else min(math.floor(s - db), ctx.ask - 1)
         ask = None if math.isnan(da) else max(math.ceil(s + da), ctx.bid + 1)
