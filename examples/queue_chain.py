@@ -46,9 +46,9 @@ class Probe(Agent):
                 self.live[side] = (ctx.submit(side, px, 1, post_only=True), px, q, ctx.t)
         ctx.set_timer(self.rng.expovariate(4.0))
 
-    def _close(self, ctx, side, fill, cleared):
+    def _close(self, ctx, side, fill, cleared, left=-1):
         oid, px, q, t0 = self.live[side]
-        self.rows.append((oid, side == Side.BUY, px, q, t0, ctx.t, fill, cleared))
+        self.rows.append((oid, side == Side.BUY, px, q, t0, ctx.t, fill, cleared, left))
         self.live[side] = None
 
     def on_book(self, ctx):
@@ -65,7 +65,7 @@ class Probe(Agent):
 
     def on_fill(self, ctx, fill):
         px = self.live[fill.side][1]
-        self._close(ctx, fill.side, True, ctx.book.level(fill.side, px) is None)
+        self._close(ctx, fill.side, True, ctx.book.level(fill.side, px) is None, fill.left)
 
 
 def session(args):
@@ -75,7 +75,7 @@ def session(args):
     sim.seed(10_000, 10_001)
     sim.warm_up(WARM)
     sim.run(MINUTES + TAIL)
-    r = np.array(probe.rows, dtype=float).reshape(-1, 8)
+    r = np.array(probe.rows, dtype=float).reshape(-1, 9)
     r = r[r[:, 5] + H <= sim.t]
     t, m = np.asarray(sim.tape.t), np.asarray(sim.tape.mid)
     pre = m[np.searchsorted(t, r[:, 5], side="left") - 1]
@@ -83,7 +83,7 @@ def session(args):
     edge = sign * (pre - r[:, 2])
     move = sign * (sim.tape.at(r[:, 5] + H) - pre)
     pay = np.where(r[:, 6] == 1, edge + move, 0.0)
-    probes = np.column_stack([r[:, 3], r[:, 4], r[:, 5], r[:, 6], r[:, 7], edge, move, pay])
+    probes = np.column_stack([r[:, 3:8], edge, move, pay, r[:, 8]])
     pay_of = dict(zip(r[:, 0].astype(int), pay, strict=True))
     snaps = [(seed, oid, a, b, pay_of[oid]) for oid, a, b in probe.snaps if oid in pay_of]
     return probes, np.array(snaps, dtype=float).reshape(-1, 5)
