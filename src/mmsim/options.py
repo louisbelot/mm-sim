@@ -164,20 +164,61 @@ class Reduced:
     def value(self) -> float:
         return float(np.interp(0.0, self.v, self.w(self.T)))
 
-    def quotes(self, tau: float, v) -> tuple[np.ndarray, np.ndarray]:
+    def quotes(self, tau: float, v, shift=(0.0, 0.0)) -> tuple[np.ndarray, np.ndarray]:
         w = self.w(tau)
         v = np.asarray(v, float)[..., None]
         here = np.interp(v, self.v, w)
         out = []
-        for side in (1, -1):
+        for side, extra in zip((1, -1), shift, strict=True):
             nxt = v + side * self.m.z * self.vega
-            gap = (here - np.interp(nxt, self.v, w)) / self.m.z
+            gap = (here - np.interp(nxt, self.v, w)) / self.m.z + extra
             q = np.stack([f.delta(gap[..., i]) for i, f in enumerate(self.m.flow)], axis=-1)
             out.append(np.where(np.abs(nxt) <= self.vbar, q, np.inf))
         return out[0], out[1]
 
     def policy(self, tau: float, n: np.ndarray, vega: np.ndarray):
         return self.quotes(tau, (n * self.m.z * vega).sum(axis=-1))
+
+
+def correction(
+    c: Chain,
+    r: Reduced,
+    starts,
+    *,
+    T: float,
+    dt: float,
+    paths: int,
+    vol: float,
+    eta: float,
+    rho: float = 0.0,
+    seed: int = 0,
+) -> tuple[np.ndarray, np.ndarray]:
+    if T > c.T.min():
+        raise ValueError("horizon runs past the first expiry")
+    rng = np.random.default_rng(seed)
+    z, V0 = r.m.z, r.vega
+    n = np.repeat(np.atleast_2d(np.asarray(starts, float))[:, None, :], paths, axis=1)
+    S = np.full((paths, 1), c.S)
+    x = np.zeros((paths, 1))
+    acc = np.zeros(n.shape[:2])
+    k = r.m.gamma * r.eta**2 * dt
+    for s in range(round(T / dt)):
+        g = greeks(S, c.K, c.T - s * dt, np.maximum(c.iv + x, 1e-4), c.call)
+        vp = (n * z * V0).sum(axis=-1)
+        acc -= k * vp * (n * z * (g.vega - V0)).sum(axis=-1)
+        bid, ask = r.quotes(T - s * dt, vp)
+        u = rng.random((2, paths, c.d))
+        for side, quote, ui in ((1.0, bid, u[0]), (-1.0, ask, u[1])):
+            ok = np.isfinite(quote)
+            rate = np.stack(
+                [f.rate(np.where(ok[..., i], quote[..., i], 0.0)) for i, f in enumerate(r.m.flow)],
+                axis=-1,
+            )
+            n += side * (ok & (ui < -np.expm1(-rate * dt)))
+        zs, zx = rng.standard_normal((2, paths, 1))
+        S = S * np.exp(vol * math.sqrt(dt) * zs - vol * vol * dt / 2)
+        x = x + eta * math.sqrt(dt) * (rho * zs + math.sqrt(1 - rho * rho) * zx)
+    return acc.mean(axis=1), acc.std(axis=1) / math.sqrt(paths)
 
 
 TERMS = ("spread", "delta", "gamma", "vega", "cross", "cost", "other")
