@@ -82,6 +82,37 @@ def fit(
     return res.x, float(res.fun), int(res.nfev)
 
 
+def gauss_newton(
+    simulate: Simulate,
+    target: np.ndarray,
+    theta0: Sequence[float],
+    W: np.ndarray,
+    *,
+    step: Sequence[float],
+    bounds: Sequence[tuple[float, float]],
+    iters: int = 6,
+    halvings: int = 5,
+) -> tuple[np.ndarray, float]:
+    lo, hi = np.array(bounds, dtype=float).T
+    theta = np.clip(np.asarray(theta0, dtype=float), lo, hi)
+    g = gap(simulate(theta), target)
+    best = float(g @ W @ g)
+    for _ in range(iters):
+        G = jacobian(simulate, theta, step, lo)
+        move = -np.linalg.lstsq(G.T @ W @ G, G.T @ W @ g, rcond=None)[0]
+        for _ in range(halvings):
+            trial = np.clip(theta + move, lo, hi)
+            gt = gap(simulate(trial), target)
+            value = float(gt @ W @ gt)
+            if value < best:
+                theta, g, best = trial, gt, value
+                break
+            move /= 2
+        else:
+            break
+    return theta, best
+
+
 @dataclass(frozen=True)
 class Estimate:
     theta: np.ndarray

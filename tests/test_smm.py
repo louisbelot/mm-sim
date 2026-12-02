@@ -100,3 +100,28 @@ def test_coverage_and_j_test():
         rejects += e.pvalue < 0.05
     assert 0.9 <= hits / reps <= 0.99
     assert 0.01 <= rejects / reps <= 0.1
+
+
+def test_gauss_newton_solves_linear_model():
+    rng = np.random.default_rng(6)
+    A = rng.normal(size=(6, 3))
+    noise = rng.normal(size=(20, 6))
+    target = rng.normal(size=6)
+    W = np.diag(rng.uniform(0.5, 2.0, size=6))
+    th, value = smm.gauss_newton(
+        linear(A, noise), target, [0.0, 0.0, 0.0], W, step=[0.1] * 3, bounds=[(-50, 50)] * 3
+    )
+    exact = np.linalg.solve(A.T @ W @ A, A.T @ W @ (target - noise.mean(axis=0)))
+    assert np.allclose(th, exact, atol=1e-8)
+    assert value == pytest.approx(smm.objective(linear(A, noise)(exact), target, W))
+
+
+def test_gauss_newton_stays_in_bounds_and_never_worsens():
+    sim = lambda th: np.array([[np.exp(th[0]), th[0] * th[1], th[1] ** 2]])  # noqa: E731
+    target = np.array([3.0, -1.0, 0.5])
+    start = np.array([0.0, 0.3])
+    th, value = smm.gauss_newton(
+        sim, target, start, np.eye(3), step=[1e-4, 1e-4], bounds=[(0.0, 2.0), (0.0, 1.0)]
+    )
+    assert 0.0 <= th[0] <= 2.0 and 0.0 <= th[1] <= 1.0
+    assert value <= smm.objective(sim(start), target, np.eye(3))
