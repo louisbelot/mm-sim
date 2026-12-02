@@ -205,3 +205,45 @@ def test_closed_policy_rescales_by_current_vega():
     a, _ = p(0.004, n, 2 * c.g.vega[None])
     b, _ = m.policy(0.004, 2 * n)
     assert np.allclose(a, b, rtol=1e-12)
+
+
+def expected_vega(c, t, vol, eta, rho, nodes=40):
+    x, w = np.polynomial.hermite_e.hermegauss(nodes)
+    w = w / w.sum()
+    a, b = np.meshgrid(x, x, indexing="ij")
+    p = np.outer(w, w)[..., None]
+    S = c.S * np.exp(vol * math.sqrt(t) * a - vol * vol * t / 2)[..., None]
+    sigma = c.iv + eta * math.sqrt(t) * (rho * a + math.sqrt(1 - rho * rho) * b)[..., None]
+    return (p * o.greeks(S, c.K, c.T - t, sigma, c.call).vega).sum(axis=(0, 1))
+
+
+def test_correction_without_fills_matches_quadrature():
+    c = chain()
+    m = o.market(c, lam=0.0, alpha=0.7, beta=150.0, z=2.5e6 / c.g.vega, eta=0.1, gamma=1e-5)
+    r = o.Reduced(m, c.g.vega, 0.1, 1e8, 0.08, points=41)
+    q = np.array([[2.0, -1.0, 0.0, 1.0, 3.0, -2.0], [-2.0, 1.0, 0.0, -1.0, -3.0, 2.0]])
+    T, dt, vol, eta, rho = 0.08, 0.008, 0.3, 0.4, -0.6
+    phi, se = o.correction(c, r, q, T=T, dt=dt, paths=4000, vol=vol, eta=eta, rho=rho, seed=3)
+    zq = q * m.z
+    vp = zq @ c.g.vega
+    drift = sum(zq @ (expected_vega(c, s * dt, vol, eta, rho) - c.g.vega) for s in range(10))
+    exact = -m.gamma * 0.1**2 * dt * vp * drift
+    assert np.all(np.abs(phi - exact) < 4 * se)
+    assert phi[0] == pytest.approx(phi[1], rel=1e-12)
+    assert np.all(np.abs(exact) > 5 * se)
+
+
+def test_correction_shifts_quotes():
+    c = chain()
+    m = bbg(c, gamma=1e-5)
+    r = o.Reduced(m, c.g.vega, 0.1, 3e7, 0.004, points=301)
+    v = np.array([0.0, 5e6])
+    bid, ask = r.quotes(0.004, v)
+    assert all(
+        np.array_equal(a, b)
+        for a, b in zip((bid, ask), r.quotes(0.004, v, (0.0, 0.0)), strict=True)
+    )
+    up = np.full(c.d, 0.01)
+    b2, a2 = r.quotes(0.004, v, (up, -up))
+    assert np.all(b2 > bid)
+    assert np.all(a2 < ask)
