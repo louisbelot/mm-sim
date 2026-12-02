@@ -11,6 +11,7 @@ INK, MUTED, GRID, SURFACE = "#0b0b0b", "#52514e", "#e4e3df", "#fcfcfb"
 BLUE, ORANGE, GREEN = "#2a78d6", "#eb6834", "#1baf7a"
 ROOT = Path(__file__).resolve().parents[1]
 CBOE = Path(os.environ.get("VOLLAB_CBOE", ROOT.parent / "vol-lab" / "data" / "cboe"))
+SNAP = "20261107T134254"
 DAYS = (30, 60, 91, 182)
 MONEY = (0.9, 0.95, 1.0, 1.05, 1.1)
 ALPHA, BETA, ETA, EPS, RHO = 0.7, 150.0, 0.1, 0.02, -0.5
@@ -23,7 +24,7 @@ DT = DAY / 390
 PATHS = 1000
 EVERY = (1, 5, 15, 60, 390)
 
-snap = chains.load_snapshot(chains.snapshots("SPY", CBOE)[-1])
+snap = chains.load_snapshot(next(p for p in chains.snapshots("SPY", CBOE) if SNAP in p.name))
 smiles = sorted(surface.surface(snap), key=lambda s: s.T)
 picked = [min(smiles, key=lambda s, d=d: abs(s.T * 365 - d)) for d in DAYS]
 fits = [svi.fit_smile(s, no_butterfly=True) for s in picked]
