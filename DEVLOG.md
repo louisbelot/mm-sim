@@ -3375,3 +3375,102 @@ Design notes:
 Next: calibrate the mix to the ITCH day (simulated method of moments on the
 facts above, with the Hawkes noise flow so lag-one sign correlation and the
 one-tick spread can come out right), then the marked flow on the book page.
+
+## 2026-12-02: fitting the agent market to CSCO, and vegas that move
+
+Built:
+
+- `mmsim.smm`: simulated method of moments. `objective`, `covariance`,
+  `weight` (full or diagonal inverse), `jacobian` (central differences on
+  common random numbers, one-sided at a lower bound), `fit` (bounded
+  Nelder-Mead with a given initial simplex), `gauss_newton` (projected
+  steps, halving until the objective falls) and `estimate`, which takes the
+  gap, the Jacobian and the per-block covariance and returns the sandwich
+  covariance, J, its p-value, t-statistics per moment and the information
+  matrix.
+- `facts.merged`: collapses runs of same-side prints closer than a window,
+  to see how much sign memory is bursts.
+- `Metaorders(size=)`: children of any size, so agents trade round lots on
+  the share-sized queue-reactive book.
+- `examples/agent_smm.py`: CSCO's day as two 190-minute blocks, the fitted
+  `CSCO.qr3` flow with rate multipliers through a constant `qr.Clock`, plus
+  value, momentum and metaorder agents; six parameters, nine moments, two
+  Nelder-Mead stages, a Gauss-Newton pass, the 64-block Jacobian, slices of
+  J and the burst table. Every stage is cached in `data/agent_smm/`.
+- `options.correction`: the Baldacci-Bergault-Gueant appendix A.2 term phi
+  per path for a batch of start inventories, `options.mean_vega` (expected
+  Black-Scholes vega after spot and implied vol diffuse, 40 x 40
+  Gauss-Hermite), and a `shift` argument on `Reduced.quotes` for the
+  corrected value gaps.
+- `examples/vega_correction.py`: phi and the quote shifts on the SPY book
+  at 0.3, 1 and 5 days, from flat and from long two lots of the 27-day ATM
+  put. `options_mm.py` now pins the 2026-11-07 snapshot, because a newer
+  one in vol-lab's folder has too few two-sided strikes to fit.
+
+Checks:
+
+- `fit` equals generalized least squares on a linear model to 1e-6, bounds
+  hold, the Jacobian of a linear model is exact both ways, the efficient
+  sandwich equals (G' V^-1 G)^-1 and any other W gives a larger covariance.
+- Normal model, moments (mean, mean square, mean absolute), 20 simulated
+  blocks against one data block, 200 repetitions: the 95% interval for the
+  mean covers 93% of the time and the 5% J-test rejects 7.5%.
+- Gauss-Newton solves a linear model in one step, stays in bounds and never
+  ends above its start.
+- `merged` on a hand-made sequence; metaorder volume is 7 times the
+  children sent (less partial fills) with size 7.
+- Without fills phi matches the quadrature within 4 se in simulated mode
+  and to 1e-9 in exact mode; `mean_vega` matches 400,000 draws within 4
+  se; exact and simulated mode have the same mean and the exact one less
+  variance.
+
+Measured, SMM on CSCO: the fitted flow alone has J = 112.6 on 9 df. With
+agents: limit x1.48 (se 0.15 in logs), cancel x1.43 (0.15), market x0.82
+(0.11), value 0.07 per minute (0.69), momentum 2.95 (0.53), metaorders 0.14
+(0.22); J = 114.5 on 3 df. The signature shape and the print count fit,
+the one-second variance stays 4.3 times too high (t = +5.6), lag-one sign
+correlation is short (0.377 against 0.454) and lag five too long (0.124
+against 0.059). Information eigenvalues 1.5 to 7,600, weakest direction
+value against momentum. Merging same-side prints within 1 ms drops CSCO's
+lag-one sign correlation from 0.432 to 0.153, the flow's from 0.341 to
+0.102, the fitted market's from 0.367 to 0.211; at 100 ms 0.040, 0.010 and
+0.159.
+
+Measured, vega correction, 2000 paths: phi 8.7 (0.4), 89.2 (4.6) and 5,875
+(539) from flat at 0.3, 1 and 5 days against zero-order values of 653k,
+2.17M and 10.8M. On the long book at 0.3 day 32 of 40 quote shifts are
+above 3 se, the largest 6e-5 vol points (0.007% of the quote). At one day
+none is resolved and at five days the noise is about 1% of the quote.
+
+Design notes:
+
+- Blocks instead of a day: n data blocks and S simulated ones make the gap
+  covariance Sigma (1/n + 1/S), so the same code handles one day, two
+  halves or many days. The halves of CSCO differ a lot (log variance 1.77
+  against 0.52), which the model's block-to-block spread does not cover:
+  part of the rejection is the intraday clock.
+- The first optimizer run stopped where Nelder-Mead had run out of
+  evaluations, and a linearized step from the cached Jacobian promised J
+  near 9. Gauss-Newton found no descent step and four hand-picked points
+  along the variance trade-off came out at 190 to 324, so the stop is a
+  real minimum and the linear model was wrong over that distance. The
+  binding moment is the one-tick share: it barely varies between blocks,
+  so a small excess over CSCO costs about 8 standard errors.
+- The behavioural parameters are where Platt and Gebbie said they would
+  be: flat slices, se ten times the estimate for value traders. Dropping an
+  agent moves J by about 15 through the reshuffled random numbers alone,
+  which sets the floor on what these rates can be resolved to with 16
+  blocks.
+- The fills in BBG's zero-order policy use the constant vegas, so they are
+  independent of spot and implied vol. That makes E[Vega(s) | fills] the
+  plain expected vega, and integrating it out cut the variance of the
+  neighbour differences by about 170. A frozen-inventory control variate
+  tried first made no difference.
+- Mean vegas fall over the horizon (time decay; the 27-day puts lose 1.5%
+  to 1.8% in 0.3 day), so the correction says a book carrying vega is a
+  little less risky than the constant-vega model thinks: bids move in and
+  asks out.
+
+Next: an intraday clock in the calibration (fit blocks with the morning and
+afternoon rate profiles, or moments normalized by each block's activity),
+then the marked flow on the book page.
