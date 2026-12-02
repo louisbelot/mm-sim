@@ -198,7 +198,7 @@ def chart(rows, slices, path):
         u = (grid - grid[0]) / (grid[-1] - grid[0])
         b.plot(u, J, color=shades[j], linewidth=2, marker="o", markersize=3, label=NAMES[j])
     b.set_yscale("log")
-    b.set_xlabel("position in the parameter's range (each slice through the estimate)", color=INK)
+    b.set_xlabel("position in the parameter's range (others held at the estimate)", color=INK)
     b.set_ylabel("J", color=INK)
     b.set_title("objective along one parameter, others at the estimate", color=INK)
     b.legend(frameon=False, labelcolor=INK, fontsize=8, ncols=2)
