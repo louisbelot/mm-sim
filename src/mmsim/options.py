@@ -180,6 +180,16 @@ class Reduced:
         return self.quotes(tau, (n * self.m.z * vega).sum(axis=-1))
 
 
+def mean_vega(c: Chain, t: float, vol: float, eta: float, rho: float, nodes: int = 40):
+    x, w = np.polynomial.hermite_e.hermegauss(nodes)
+    a, b = np.meshgrid(x, x, indexing="ij")
+    p = np.outer(w, w)[..., None] / w.sum() ** 2
+    S = c.S * np.exp(vol * math.sqrt(t) * a - vol * vol * t / 2)[..., None]
+    sigma = c.iv + eta * math.sqrt(t) * (rho * a + math.sqrt(1 - rho * rho) * b)[..., None]
+    g = greeks(S, c.K, c.T - t, np.maximum(sigma, 1e-4), c.call)
+    return (p * g.vega).sum(axis=(0, 1))
+
+
 def correction(
     c: Chain,
     r: Reduced,
@@ -192,6 +202,7 @@ def correction(
     eta: float,
     rho: float = 0.0,
     seed: int = 0,
+    exact: bool = True,
 ) -> np.ndarray:
     if T > c.T.min():
         raise ValueError("horizon runs past the first expiry")
@@ -203,9 +214,12 @@ def correction(
     acc = np.zeros(n.shape[:2])
     k = r.m.gamma * r.eta**2 * dt
     for s in range(round(T / dt)):
-        g = greeks(S, c.K, c.T - s * dt, np.maximum(c.iv + x, 1e-4), c.call)
+        if exact:
+            vega = mean_vega(c, s * dt, vol, eta, rho)
+        else:
+            vega = greeks(S, c.K, c.T - s * dt, np.maximum(c.iv + x, 1e-4), c.call).vega
         vp = (n * z * V0).sum(axis=-1)
-        acc -= k * vp * (n * z * (g.vega - V0)).sum(axis=-1)
+        acc -= k * vp * (n * z * (vega - V0)).sum(axis=-1)
         bid, ask = r.quotes(T - s * dt, vp)
         u = rng.random((2, paths, c.d))
         for side, quote, ui in ((1.0, bid, u[0]), (-1.0, ask, u[1])):
