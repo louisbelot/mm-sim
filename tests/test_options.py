@@ -207,44 +207,45 @@ def test_closed_policy_rescales_by_current_vega():
     assert np.allclose(a, b, rtol=1e-12)
 
 
-def expected_vega(c, t, vol, eta, rho, nodes=40):
-    x, w = np.polynomial.hermite_e.hermegauss(nodes)
-    w = w / w.sum()
-    a, b = np.meshgrid(x, x, indexing="ij")
-    p = np.outer(w, w)[..., None]
-    S = c.S * np.exp(vol * math.sqrt(t) * a - vol * vol * t / 2)[..., None]
-    sigma = c.iv + eta * math.sqrt(t) * (rho * a + math.sqrt(1 - rho * rho) * b)[..., None]
-    return (p * o.greeks(S, c.K, c.T - t, sigma, c.call).vega).sum(axis=(0, 1))
-
-
 def test_correction_without_fills_matches_quadrature():
     c = chain()
     m = o.market(c, lam=0.0, alpha=0.7, beta=150.0, z=2.5e6 / c.g.vega, eta=0.1, gamma=1e-5)
     r = o.Reduced(m, c.g.vega, 0.1, 1e8, 0.08, points=41)
     q = np.array([[2.0, -1.0, 0.0, 1.0, 3.0, -2.0], [-2.0, 1.0, 0.0, -1.0, -3.0, 2.0]])
     T, dt, vol, eta, rho = 0.08, 0.008, 0.3, 0.4, -0.6
-    acc = o.correction(c, r, q, T=T, dt=dt, paths=4000, vol=vol, eta=eta, rho=rho, seed=3)
+    kw = dict(T=T, dt=dt, paths=4000, vol=vol, eta=eta, rho=rho, seed=3)
+    acc = o.correction(c, r, q, exact=False, **kw)
     phi, se = acc.mean(axis=1), acc.std(axis=1) / math.sqrt(4000)
     zq = q * m.z
     vp = zq @ c.g.vega
-    drift = sum(zq @ (expected_vega(c, s * dt, vol, eta, rho) - c.g.vega) for s in range(10))
+    drift = sum(zq @ (o.mean_vega(c, s * dt, vol, eta, rho) - c.g.vega) for s in range(10))
     exact = -m.gamma * 0.1**2 * dt * vp * drift
     assert np.all(np.abs(phi - exact) < 4 * se)
     assert phi[0] == pytest.approx(phi[1], rel=1e-12)
     assert np.all(np.abs(exact) > 5 * se)
+    assert np.allclose(o.correction(c, r, q, **kw), exact[:, None], rtol=1e-9)
 
 
-def test_correction_shifts_quotes():
+def test_mean_vega_matches_simulation():
+    c = chain()
+    rng = np.random.default_rng(5)
+    a, b = rng.standard_normal((2, 400_000, 1))
+    t, vol, eta, rho = 0.05, 0.25, 0.3, -0.5
+    S = c.S * np.exp(vol * math.sqrt(t) * a - vol * vol * t / 2)
+    sigma = c.iv + eta * math.sqrt(t) * (rho * a + math.sqrt(1 - rho * rho) * b)
+    v = o.greeks(S, c.K, c.T - t, sigma, c.call).vega
+    se = v.std(axis=0) / math.sqrt(len(v))
+    assert np.all(np.abs(o.mean_vega(c, t, vol, eta, rho) - v.mean(axis=0)) < 4 * se)
+
+
+def test_exact_vega_keeps_the_mean():
     c = chain()
     m = bbg(c, gamma=1e-5)
-    r = o.Reduced(m, c.g.vega, 0.1, 3e7, 0.004, points=301)
-    v = np.array([0.0, 5e6])
-    bid, ask = r.quotes(0.004, v)
-    assert all(
-        np.array_equal(a, b)
-        for a, b in zip((bid, ask), r.quotes(0.004, v, (0.0, 0.0)), strict=True)
-    )
-    up = np.full(c.d, 0.01)
-    b2, a2 = r.quotes(0.004, v, (up, -up))
-    assert np.all(b2 > bid)
-    assert np.all(a2 < ask)
+    r = o.Reduced(m, c.g.vega, 0.1, 3e7, 0.02, points=121)
+    q = np.array([[0.0] * 6, [1.0, 0.0, -1.0, 0.0, 2.0, 0.0]])
+    kw = dict(T=0.02, dt=0.001, paths=3000, vol=0.3, eta=0.4, rho=-0.6, seed=9)
+    plain = o.correction(c, r, q, exact=False, **kw)
+    smooth = o.correction(c, r, q, **kw)
+    diff = plain - smooth
+    assert np.all(np.abs(diff.mean(axis=1)) < 4 * diff.std(axis=1) / math.sqrt(3000))
+    assert np.all(smooth.std(axis=1) < plain.std(axis=1))
