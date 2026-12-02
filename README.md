@@ -3363,6 +3363,64 @@ hard limit is what drives the skew, as it did on SPY.
 
 ![Heston market making](docs/heston_mm.png)
 
+### When the vegas move: the first-order correction
+
+Everything above solves the model under the paper's constant-vega
+assumption: each option keeps the vega it had at the start, so the state is
+one number, the portfolio vega. Appendix A.2 of Baldacci, Bergault and
+Gueant writes the true value as u = v(t, V_pi) + phi(t, S, sigma, q), with
+phi the first-order term in how far the vegas drift. phi solves a linear
+PDE, and its Feynman-Kac form is an expectation along the zero-order
+optimal fills:
+
+    phi(q) = E[ int_0^T -gamma eta^2 V_pi(s) W(s) ds ],    W(s) = sum_i q_i(s) z_i (Vega_i(s, S_s, sigma_s) - Vega_i(0))
+
+(with a drift term when a_P != a_Q, which this setting does not have).
+`options.correction` estimates it per path for a batch of start inventories
+with common random numbers, so phi(q) - phi(q + e_i), which is what moves
+the bid for option i, comes out of paired paths. `Reduced.quotes` takes
+that difference as a shift on the value gap.
+
+The useful observation is that the zero-order quotes use the constant vegas,
+so the fills never look at S or sigma. The inventory path is independent of
+the market path, and E[Vega_i(s) | fills] is the unconditional mean vega at
+time s, a two-dimensional Gauss-Hermite integral (`options.mean_vega`, 40 by
+40 nodes). Using it instead of the simulated vega (`exact=True`, the
+default) is a Rao-Blackwell step: on a 6-option test book the standard
+deviation per path falls from 192k to 16k, and for the neighbour
+differences from 170k to 13k, about 170 times less variance. A first try
+with a frozen-inventory control variate did nothing, because the noise is in
+the product of the fills and the vegas, not in the vegas alone.
+
+Checks: with no fills phi equals the quadrature to 4 se in simulated mode
+and to 1e-9 in exact mode; `mean_vega` matches 400,000 draws within 4 se;
+the exact mode has the same mean as the simulated one and less variance.
+
+`examples/vega_correction.py`, the SPY book above (20 OTM options, gamma
+1e-5, lots of 2.5M vega, vega limit 10M), 2000 paths, from a flat book and
+from long two lots of the 27-day ATM put:
+
+| horizon | zero-order value | phi, flat (se) | phi, long (se) | largest quote shift | quotes with abs(t) > 3 |
+|---|---|---|---|---|---|
+| 0.3 day | 653,289 | 8.7 (0.4) | 10.1 (0.4) | 0.007% | 1 flat, 32 long, of 40 |
+| 1 day | 2,165,633 | 89.2 (4.6) | 90.7 (4.9) | 0.015% | 0 of 40 |
+| 5 days | 10,807,598 | 5,875 (539) | 5,700 (547) | 2.7% | 0 of 40 |
+
+phi is positive and grows at least as fast as the square of the horizon
+(8.7, 89 and 5,875). The mean vegas fall: `mean_vega` has the 27-day puts
+losing 1.5% to 1.8% of their vega in 0.3 day, 5% to 6% in a day and 25% to
+30% in a week, the longer expiries less (the far OTM 27-day call is the
+exception and gains, 27% in a week). So a book carrying vega is less risky
+than the constant-vega model says, and the correction pays for that. Over
+0.3 day it is resolved where the book carries vega: long two lots of the
+27-day ATM put, bids move in and asks out on 32 of the 40 quotes at
+abs(t) > 3, the largest by 6e-5 vol points (the 27-day put itself, t = 9).
+But it is 0.007% of the quote. At one day the shifts are still
+under 0.02% and no longer resolved; at five days the Monte Carlo noise on
+each neighbour difference is about 1% of the quote and nothing passes
+t = 3. Within a trading day the constant-vega quotes are good to a few
+hundredths of a percent, and past that 2000 paths cannot resolve the change.
+
 ## An executor on the other side
 
 So far the market maker's counterparties were noise or traders who know the
@@ -5043,10 +5101,12 @@ multi-asset one in about two minutes. `dynamic_fees.py` runs 68 sessions of
 200 paths and takes under two minutes, `signal_markets.py` about one.
 `etf_hedge.py` and `etf_dealer.py` need QQQ and the 36 component ITCH files in
 `data/` and take about two minutes each, `etf_basis.py` under one.
-`options_mm.py` reads vol-lab's SPY snapshot (from `../vol-lab/data/cboe`, or
-the folder in `VOLLAB_CBOE`) and runs 33 simulated batches in about three and a
-half minutes. `heston_mm.py` solves the paper's book and runs 20 simulated
-days in a few minutes.
+`options_mm.py` reads vol-lab's SPY snapshot of 2026-11-07 (from
+`../vol-lab/data/cboe`, or the folder in `VOLLAB_CBOE`) and runs 33 simulated
+batches in about three and a half minutes. `vega_correction.py` uses the same
+snapshot and takes 20 to 30 minutes, most of it the five-day horizon.
+`heston_mm.py` solves the paper's book and runs 20 simulated days in a few
+minutes.
 `execution.py` runs about 66,000 sessions in seven minutes, `stealth.py` about
 36,000 in six and `toxic_bursts.py` about 7,000 in two and a half.
 `short_execution.py` runs about 172,000 short sessions in eight minutes.
