@@ -77,3 +77,14 @@ def test_metaorders_send_every_child():
     assert sent - 2 <= acct.volume <= sent
     for _, n in meta.live:
         assert 0 < n <= 40
+
+
+def test_metaorder_children_carry_size():
+    meta = Metaorders(0.5, alpha=1.2, child=3.0, cap=40, size=7, seed=2)
+    sim = Simulator(ZeroIntelligence(CSTParams.sky_perfect()), [meta], seed=3)
+    sim.seed(10_000, 10_001)
+    sim.run(60.0)
+    sent = sum(meta.sizes) - sum(n for _, n in meta.live)
+    acct = sim.contexts[0].account
+    assert sent > 20
+    assert 0.75 * 7 * sent <= acct.volume <= 7 * sent
