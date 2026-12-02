@@ -87,12 +87,14 @@ class Metaorders(Agent):
         alpha: float = 1.5,
         child: float = 1.0,
         cap: int = 1000,
+        size: int = 1,
         seed: int = 0,
     ) -> None:
         self.rate = rate
         self.alpha = alpha
         self.child = child
         self.cap = cap
+        self.size = size
         self.rng = random.Random(seed)
         self.live: list[list] = []
         self.sizes: list[int] = []
@@ -110,7 +112,7 @@ class Metaorders(Agent):
         else:
             i = int((u - self.rate) / self.child)
             order = self.live[min(i, len(self.live) - 1)]
-            ctx.submit(order[0], 0, 1, kind=OrderType.MARKET)
+            ctx.submit(order[0], 0, self.size, kind=OrderType.MARKET)
             order[1] -= 1
             if order[1] == 0:
                 self.live.remove(order)
