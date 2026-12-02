@@ -38,6 +38,13 @@ def signs(prints: Sequence[Print]) -> np.ndarray:
     return np.array([1.0 if p.side == Side.BUY else -1.0 for p in prints])
 
 
+def merged(t: np.ndarray, s: np.ndarray, within: float) -> np.ndarray:
+    t, s = np.asarray(t), np.asarray(s)
+    keep = np.ones(len(s), dtype=bool)
+    keep[1:] = (np.diff(t) > within) | (s[1:] != s[:-1])
+    return s[keep]
+
+
 def returns(tape: Tape, start: float, end: float, dt: float) -> np.ndarray:
     grid = np.arange(start, end + 1e-9, dt)
     return np.diff(tape.at(grid))

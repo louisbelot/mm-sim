@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from mmsim.book import Side
-from mmsim.facts import acf, hill, kurtosis, measure, returns, signature, signs, slope
+from mmsim.facts import acf, hill, kurtosis, measure, merged, returns, signature, signs, slope
 from mmsim.markout import Tape
 from mmsim.sim import Print
 
@@ -68,3 +68,11 @@ def test_measure_counts_spreads_and_signs():
     assert f.spread.tolist() == [0.4, 0.2, 0.2, 0.0, 0.2]
     assert f.prints == 300
     assert f.sign_acf[0] == pytest.approx(acf(s, (1,))[0])
+
+
+def test_merged_collapses_same_side_runs():
+    t = np.array([0.0, 0.5, 0.9, 3.0, 3.2, 3.3, 9.0])
+    s = np.array([1, 1, 1, 1, -1, -1, -1])
+    assert merged(t, s, 0.0).tolist() == s.tolist()
+    assert merged(t, s, 0.5).tolist() == [1, 1, -1, -1]
+    assert merged(t, s, 10.0).tolist() == [1, -1]
