@@ -223,7 +223,8 @@ def test_correction_without_fills_matches_quadrature():
     r = o.Reduced(m, c.g.vega, 0.1, 1e8, 0.08, points=41)
     q = np.array([[2.0, -1.0, 0.0, 1.0, 3.0, -2.0], [-2.0, 1.0, 0.0, -1.0, -3.0, 2.0]])
     T, dt, vol, eta, rho = 0.08, 0.008, 0.3, 0.4, -0.6
-    phi, se = o.correction(c, r, q, T=T, dt=dt, paths=4000, vol=vol, eta=eta, rho=rho, seed=3)
+    acc = o.correction(c, r, q, T=T, dt=dt, paths=4000, vol=vol, eta=eta, rho=rho, seed=3)
+    phi, se = acc.mean(axis=1), acc.std(axis=1) / math.sqrt(4000)
     zq = q * m.z
     vp = zq @ c.g.vega
     drift = sum(zq @ (expected_vega(c, s * dt, vol, eta, rho) - c.g.vega) for s in range(10))

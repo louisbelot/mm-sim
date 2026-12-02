@@ -192,7 +192,7 @@ def correction(
     eta: float,
     rho: float = 0.0,
     seed: int = 0,
-) -> tuple[np.ndarray, np.ndarray]:
+) -> np.ndarray:
     if T > c.T.min():
         raise ValueError("horizon runs past the first expiry")
     rng = np.random.default_rng(seed)
@@ -218,7 +218,7 @@ def correction(
         zs, zx = rng.standard_normal((2, paths, 1))
         S = S * np.exp(vol * math.sqrt(dt) * zs - vol * vol * dt / 2)
         x = x + eta * math.sqrt(dt) * (rho * zs + math.sqrt(1 - rho * rho) * zx)
-    return acc.mean(axis=1), acc.std(axis=1) / math.sqrt(paths)
+    return acc
 
 
 TERMS = ("spread", "delta", "gamma", "vega", "cross", "cost", "other")
