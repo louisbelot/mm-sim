@@ -221,6 +221,24 @@ def last_move(top: Tops, ttl: float = math.inf) -> np.ndarray:
     return np.where(fresh, sign + 1, 1).astype(np.int64)
 
 
+def _signed(sign: np.ndarray, k: np.ndarray, nb: int) -> Aux:
+    x = np.where(k >= nb, nb, nb + sign * (nb - k))
+    return Aux(x.astype(np.int64), np.arange(2 * nb, -1, -1))
+
+
+def age(top: Tops, at=None) -> np.ndarray:
+    pos, sign = _since(top)
+    i = np.arange(len(pos)) if at is None else top.index(at)
+    t = top.t if at is None else np.asarray(at, dtype=float)
+    return np.where(sign[i] != 0, t - top.t[np.maximum(pos[i], 0)], np.inf)
+
+
+def moved(top: Tops, edges: Sequence[float], at=None) -> Aux:
+    _, sign = _since(top)
+    k = np.searchsorted(np.asarray(edges, dtype=float), age(top, at), side="right")
+    return _signed(sign if at is None else sign[top.index(at)], k, len(edges))
+
+
 def joint(a: Aux, b: Aux) -> Aux:
     return Aux(a.x * b.n + b.x, (a.flip[:, None] * b.n + b.flip[None, :]).ravel())
 
