@@ -12,6 +12,8 @@ from mmsim.micro import (
     K,
     Tops,
     age,
+    ahead,
+    direct,
     fit,
     flow,
     heat,
@@ -185,3 +187,23 @@ def test_aux_mirror_and_memory_path_agree():
     assert np.array_equal(a.g, b.g, equal_nan=True)
     with pytest.raises(ValueError):
         fit(top, n_imb=3, n_spread=1, memory=7, aux=aux)
+
+
+def test_ahead_counts_mid_moves():
+    top = ladder(np.arange(6.0), [100, 100, 101, 101, 100, 102], [101, 101, 102, 102, 101, 103])
+    ok, y = ahead(top, 1)
+    assert list(ok) == [True, True, True, True, True, False]
+    assert list(y[ok]) == [1, 1, -1, -1, 2]
+    ok, y = ahead(top, 2)
+    assert list(ok) == [True, True, True, True, False, False]
+    assert list(y[ok]) == [0, 0, 1, 1]
+
+
+def test_direct_matches_the_chain_when_the_state_is_markov():
+    A = regime_kernel(4)
+    c = regime_chain(A)
+    top, aux = regime_tops(A, 300_000, 5)
+    d = direct(top, n_imb=3, n_spread=1, moves=20, aux=aux)
+    assert d.G1[0] == pytest.approx(c.G1.reshape(3, 3), abs=0.01)
+    assert d.g[0] == pytest.approx(c.gstar().reshape(3, 3), abs=0.1)
+    assert d.g[0] == pytest.approx(-d.g[0, ::-1, ::-1])

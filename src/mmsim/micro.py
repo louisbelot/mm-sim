@@ -323,6 +323,30 @@ def fit(
     return Microprice(g.reshape(shape), G1.reshape(shape), counts.reshape(shape))
 
 
+def ahead(top: Tops, k: int) -> tuple[np.ndarray, np.ndarray]:
+    mid = top.mid
+    moves = np.flatnonzero(np.diff(mid) != 0) + 1
+    j = np.searchsorted(moves, np.arange(len(mid)), side="right") + k - 1
+    ok = j < len(moves)
+    return ok, mid[moves[np.minimum(j, len(moves) - 1)]] - mid
+
+
+def direct(
+    top: Tops, n_imb: int = 11, n_spread: int = 2, moves: int = 5, aux: Aux | None = None
+) -> Microprice:
+    x, valid, shape, mirror = _states(top, n_imb, n_spread, aux)
+    size = math.prod(shape)
+    out = []
+    for k in (1, moves):
+        ok, y = ahead(top, k)
+        ok &= valid
+        n = np.bincount(x[ok], minlength=size) + np.bincount(mirror[x[ok]], minlength=size)
+        tot = np.bincount(x[ok], y[ok], size) - np.bincount(mirror[x[ok]], y[ok], size)
+        out.append(np.where(n > 0, tot / np.maximum(n, 1), np.nan).reshape(shape))
+    counts = np.bincount(x[valid], minlength=size).reshape(shape)
+    return Microprice(out[1], out[0], counts)
+
+
 def _mirror(n_imb: int, n_spread: int, flip: np.ndarray | None = None) -> np.ndarray:
     x = np.arange(n_imb * n_spread)
     s, b = divmod(x, n_imb)
