@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from mmsim.book import Side
+from mmsim.hawkes import Hawkes, Tracker
 from mmsim.itch import NS_PER_MINUTE, Msg
 from mmsim.micro import (
     Aux,
@@ -12,6 +13,9 @@ from mmsim.micro import (
     Tops,
     age,
     fit,
+    flow,
+    heat,
+    intensities,
     joint,
     last_move,
     moved,
@@ -73,6 +77,43 @@ def test_takes_names_the_aggressor_once_per_sweep():
     t, side = takes(msgs)
     assert t == pytest.approx([2.0, 4.0, 6.0])
     assert list(side) == [B, S, S]
+
+
+def test_intensities_count_a_take_at_the_same_instant():
+    model = Hawkes.make([0.3, 0.2], [[1.0, 0.4], [0.2, 0.8]], [[3.0, 2.0], [4.0, 2.5]])
+    times = np.array([0.5, 1.0, 1.0, 2.25])
+    sides = np.array([0, 1, 0, 1])
+    top = ladder([0.25, 1.0, 1.5, 2.25, 3.0], [1] * 5, [2] * 5)
+    lam = intensities(model, times, sides, top.t)
+    want = []
+    for t in top.t:
+        tr = Tracker(model)
+        tr.s = np.zeros((2, 2))
+        for tk, mk in zip(times, sides, strict=True):
+            if tk <= t:
+                tr.update(tk, mk)
+        want.append(tr.intensity(t))
+    assert lam == pytest.approx(np.array(want), rel=1e-12)
+
+
+def test_intensities_respect_the_time_unit():
+    mu, alpha, beta = np.array([0.3, 0.2]), np.array([[1.0, 0.4], [0.2, 0.8]]), 3.0
+    per_second = Hawkes.make(mu, alpha, beta)
+    per_minute = Hawkes.make(60 * mu, 60 * alpha, 60 * beta)
+    times, sides = np.array([0.5, 0.51]), np.array([0, 1])
+    top = ladder([0.505, 0.52, 0.6], [1] * 3, [2] * 3)
+    sec = intensities(per_second, times, sides, top.t, unit=1 / 60)
+    assert 60 * sec == pytest.approx(intensities(per_minute, times, sides, top.t))
+    assert sec[0, 0] > 2 * mu[0]
+
+
+def test_flow_and_heat_buckets():
+    lam = np.array([[1.0, 1.0], [3.0, 1.0], [1.0, 3.0], [9.0, 1.0], [1.0, 0.0]])
+    f = flow(lam, [0.3, 0.7])
+    assert list(f.x) == [2, 3, 1, 4, 4]
+    h = heat(lam, 4.0, [0.75, 2.0])
+    assert list(h.x) == [0, 1, 1, 2, 0]
+    assert list(h.flip) == [0, 1, 2]
 
 
 def test_joint_flip_is_the_product_of_flips():

@@ -8,6 +8,7 @@ from typing import NamedTuple
 import numpy as np
 
 from .book import Book, Side
+from .hawkes import Hawkes
 from .itch import NS_PER_MINUTE, Msg
 from .replay import ReplayBook, batches, on_grid
 from .sim import Context, Print
@@ -257,6 +258,22 @@ def takes(msgs: Sequence[Msg], tick: int = 100) -> tuple[np.ndarray, np.ndarray]
         rows += [(batch[0].t / NS_PER_MINUTE, int(s)) for s in sorted(hit)]
     a = np.array(rows, dtype=float).reshape(-1, 2)
     return a[:, 0], a[:, 1].astype(np.int64)
+
+
+def intensities(model: Hawkes, times, sides, at, unit: float = 1.0) -> np.ndarray:
+    t = np.nextafter(np.asarray(at, dtype=float) / unit, np.inf)
+    return model.intensity(np.asarray(times) / unit, np.asarray(sides), t)
+
+
+def flow(lam: np.ndarray, edges: Sequence[float]) -> Aux:
+    z = (lam[:, 0] - lam[:, 1]) / lam.sum(axis=1)
+    k = len(edges) - np.searchsorted(np.asarray(edges, dtype=float), np.abs(z), side="right")
+    return _signed(np.sign(z).astype(np.int64), k, len(edges))
+
+
+def heat(lam: np.ndarray, base: float, edges: Sequence[float]) -> Aux:
+    x = np.searchsorted(np.asarray(edges, dtype=float), lam.sum(axis=1) / base, side="right")
+    return Aux(x.astype(np.int64), np.arange(len(edges) + 1))
 
 
 def joint(a: Aux, b: Aux) -> Aux:
