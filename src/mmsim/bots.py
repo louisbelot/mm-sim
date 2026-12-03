@@ -318,15 +318,40 @@ class GLFT(Quoter):
         j = i + 1 if side == Side.BUY else i - 1
         return float(self.theta[j] - self.theta[i])
 
+    def rows(self, ctx: Context) -> tuple[np.ndarray, np.ndarray]:
+        return self.bids, self.asks
+
     def targets(self, ctx: Context) -> tuple[int | None, int | None]:
         s = self.fair(ctx)
         if s is None:
             return None, None
         i = self._index(ctx)
-        db, da = self.bids[i], self.asks[i]
+        bids, asks = self.rows(ctx)
+        db, da = bids[i], asks[i]
         bid = None if math.isnan(db) else min(math.floor(s - db), ctx.ask - 1)
         ask = None if math.isnan(da) else max(math.ceil(s + da), ctx.bid + 1)
         return bid, ask
+
+
+class DriftGLFT(GLFT):
+    def __init__(self, model: glft.Model, lean: FlowLean, mus: np.ndarray, **kw) -> None:
+        super().__init__(model, signal=lean, **kw)
+        self.lean = lean
+        self.mus = np.asarray(mus, dtype=float)
+        self.table = glft.drift_table(model, self.mus)
+
+    def fair(self, ctx: Context) -> float | None:
+        return ctx.mid
+
+    def drift(self, t: float) -> float:
+        return self.lean.shift(t) / self.lean.horizon
+
+    def rows(self, ctx: Context) -> tuple[np.ndarray, np.ndarray]:
+        mu = min(max(self.drift(ctx.t), self.mus[0]), self.mus[-1])
+        j = min(int(np.searchsorted(self.mus, mu, side="right")) - 1, len(self.mus) - 2)
+        w = (mu - self.mus[j]) / (self.mus[j + 1] - self.mus[j])
+        bids, asks = self.table
+        return (1 - w) * bids[j] + w * bids[j + 1], (1 - w) * asks[j] + w * asks[j + 1]
 
 
 class AlphaTouch(Quoter):
