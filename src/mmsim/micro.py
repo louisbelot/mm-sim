@@ -43,9 +43,22 @@ class Tops(NamedTuple):
     def mid_at(self, t) -> np.ndarray:
         return self.mid[self.index(t)]
 
-    def between(self, start: float, end: float) -> Tops:
+    def span(self, start: float, end: float) -> slice:
         lo, hi = np.searchsorted(self.t, [start, end])
-        return Tops(*(a[lo:hi] for a in self))
+        return slice(int(lo), int(hi))
+
+    def between(self, start: float, end: float) -> Tops:
+        sl = self.span(start, end)
+        return Tops(*(a[sl] for a in self))
+
+
+class Aux(NamedTuple):
+    x: np.ndarray
+    flip: np.ndarray
+
+    @property
+    def n(self) -> int:
+        return len(self.flip)
 
 
 def tops(msgs: Sequence[Msg], tick: int = 100) -> Tops:
@@ -170,14 +183,14 @@ class Microprice:
     def memory(self) -> bool:
         return self.g.ndim == 3
 
-    def adjust(self, spread, bq, aq, last=None) -> np.ndarray:
+    def adjust(self, spread, bq, aq, aux=None) -> np.ndarray:
         s = np.asarray(spread)
         b = bucket(np.asarray(bq) / (np.asarray(bq) + np.asarray(aq)), self.n_imb)
         ok = (s >= 1) & (s <= self.n_spread)
         i = np.clip(s - 1, 0, self.n_spread - 1)
         if not self.memory:
             return np.where(ok, self.g[i, b], np.nan)
-        return np.where(ok, self.g[i, b, np.asarray(last)], np.nan)
+        return np.where(ok, self.g[i, b, np.asarray(aux)], np.nan)
 
     def price(self, bid, ask, bq, aq) -> np.ndarray:
         return (np.asarray(bid) + np.asarray(ask)) / 2 + self.adjust(
@@ -196,29 +209,52 @@ class Microprice:
     def observe(self, p: Print) -> None: ...
 
 
-def last_move(top: Tops, ttl: float = math.inf) -> np.ndarray:
+def _since(top: Tops) -> tuple[np.ndarray, np.ndarray]:
     dm = np.diff(top.bid + top.ask, prepend=top.bid[0] + top.ask[0])
-    n = np.arange(len(dm))
-    pos = np.maximum.accumulate(np.where(dm != 0, n, -1))
-    flag = np.where(dm[np.maximum(pos, 0)] > 0, 2, 0)
-    return np.where((pos >= 0) & (n - pos < ttl), flag, 1).astype(np.int64)
+    pos = np.maximum.accumulate(np.where(dm != 0, np.arange(len(dm)), -1))
+    return pos, np.where(pos >= 0, np.sign(dm[np.maximum(pos, 0)]), 0)
+
+
+def last_move(top: Tops, ttl: float = math.inf) -> np.ndarray:
+    pos, sign = _since(top)
+    fresh = np.arange(len(pos)) - pos < ttl
+    return np.where(fresh, sign + 1, 1).astype(np.int64)
+
+
+def joint(a: Aux, b: Aux) -> Aux:
+    return Aux(a.x * b.n + b.x, (a.flip[:, None] * b.n + b.flip[None, :]).ravel())
+
+
+def _states(top: Tops, n_imb: int, n_spread: int, aux: Aux | None):
+    if n_imb % 2 == 0:
+        raise ValueError("n_imb must be odd so a balanced book is its own mirror")
+    n_aux = 1 if aux is None else aux.n
+    s = top.spread
+    x = (s - 1) * n_imb + bucket(top.imbalance, n_imb)
+    if aux is not None:
+        x = n_aux * x + aux.x
+    shape = (n_spread, n_imb) if aux is None else (n_spread, n_imb, n_aux)
+    mirror = _mirror(n_imb, n_spread, None if aux is None else aux.flip)
+    return x, (s >= 1) & (s <= n_spread), shape, mirror
 
 
 def fit(
-    top: Tops, n_imb: int = 11, n_spread: int = 2, step: int = 1, memory: float = 0
+    top: Tops,
+    n_imb: int = 11,
+    n_spread: int = 2,
+    step: int = 1,
+    memory: float = 0,
+    aux: Aux | None = None,
 ) -> Microprice:
-    if n_imb % 2 == 0:
-        raise ValueError("n_imb must be odd so a balanced book is its own mirror")
-    s = top.spread
-    x = (s - 1) * n_imb + bucket(top.imbalance, n_imb)
-    valid = (s >= 1) & (s <= n_spread)
+    if memory and aux is not None:
+        raise ValueError("pass memory or aux, not both")
     if memory:
-        x = 3 * x + last_move(top, memory)
+        aux = Aux(last_move(top, memory), np.array([2, 1, 0]))
+    x, valid, shape, mirror = _states(top, n_imb, n_spread, aux)
+    size = math.prod(shape)
     dm = (top.bid + top.ask)[step:] - (top.bid + top.ask)[:-step]
     ok = valid[:-step] & valid[step:] & (np.abs(dm) <= 2)
     cur, nxt, dm = x[:-step][ok], x[step:][ok], dm[ok]
-    size = n_imb * n_spread * (3 if memory else 1)
-    mirror = _mirror(n_imb, n_spread, memory)
     c = chain(
         np.concatenate([cur, mirror[cur]]),
         np.concatenate([nxt, mirror[nxt]]),
@@ -229,17 +265,16 @@ def fit(
     g[c.states] = c.gstar()
     G1[c.states] = c.G1
     counts = np.bincount(cur, minlength=size)
-    shape = (n_spread, n_imb, 3) if memory else (n_spread, n_imb)
     return Microprice(g.reshape(shape), G1.reshape(shape), counts.reshape(shape))
 
 
-def _mirror(n_imb: int, n_spread: int, memory: float = 0) -> np.ndarray:
+def _mirror(n_imb: int, n_spread: int, flip: np.ndarray | None = None) -> np.ndarray:
     x = np.arange(n_imb * n_spread)
     s, b = divmod(x, n_imb)
-    flip = s * n_imb + (n_imb - 1 - b)
-    if not memory:
-        return flip
-    return (3 * flip[:, None] + np.array([2, 1, 0])).ravel()
+    out = s * n_imb + (n_imb - 1 - b)
+    if flip is None:
+        return out
+    return (len(flip) * out[:, None] + flip[None, :]).ravel()
 
 
 def _others(book: Book, side: Side, px: int, owner: int) -> int:
