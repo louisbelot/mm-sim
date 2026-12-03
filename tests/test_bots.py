@@ -7,10 +7,18 @@ from scripted import limit, make, market
 
 from mmsim.alpha import Solution
 from mmsim.book import Side
-from mmsim.bots import GLFT, AlphaTouch, AvellanedaStoikov, Quoter, SymmetricQuoter, Widen
+from mmsim.bots import (
+    GLFT,
+    AlphaTouch,
+    AvellanedaStoikov,
+    DriftGLFT,
+    Quoter,
+    SymmetricQuoter,
+    Widen,
+)
 from mmsim.detect import Filter
 from mmsim.flow import CSTParams, ZeroIntelligence
-from mmsim.glft import Model
+from mmsim.glft import Model, drift_table
 from mmsim.sim import Print, Simulator
 
 
@@ -275,3 +283,39 @@ def test_thin_joins_once_someone_else_is_there_and_leaves_when_they_go():
     sim.run(1.0)
     assert ctx.position == 0
     assert quotes(ctx) == [(Side.BUY, 99), (Side.SELL, 102)]
+
+
+def test_drift_table_rows_match_a_model_with_that_drift():
+    mus = np.array([-0.5, 0.0, 0.5])
+    bids, asks = drift_table(BOOK, mus)
+    b0, a0 = BOOK.quotes(float("inf"))
+    assert bids[1] == pytest.approx(b0, nan_ok=True)
+    assert asks[1] == pytest.approx(a0, nan_ok=True)
+    assert bids[2, 3] < b0[3] < bids[0, 3]
+    assert asks[0, 3] < a0[3] < asks[2, 3]
+
+
+class Shift:
+    def __init__(self, v, horizon=0.5):
+        self.v, self.horizon = v, horizon
+
+    def shift(self, t):
+        return self.v
+
+    def lean(self, ctx):
+        return self.v
+
+    def observe(self, p): ...
+
+
+def drift_targets(v, position=0):
+    ctx = SimpleNamespace(mid=100.5, bid=99, ask=102, position=position, t=1.0)
+    return DriftGLFT(BOOK, Shift(v), np.linspace(-2, 2, 81)).targets(ctx)
+
+
+def test_drift_glft_reads_the_lean_as_a_drift():
+    assert drift_targets(0.0) == glft_targets(0)
+    bids, asks = drift_table(BOOK, np.array([-1.0, -2.0]))
+    for v, row in ((-0.5, 0), (-5.0, 1)):
+        want = (math.floor(100.5 - bids[row, 5]), max(math.ceil(100.5 + asks[row, 5]), 100))
+        assert drift_targets(v, 2) == want

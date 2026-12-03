@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cached_property
 
 import numpy as np
@@ -67,6 +67,11 @@ class Model:
         c *= math.exp(k * self.xi / 4)
         lean = (self.q + 0.5) - self.mu / (g * self.sigma**2)
         return self.base + lean * c, self.base - (lean - 1) * c
+
+
+def drift_table(model: Model, mus: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    rows = [replace(model, mu=float(m)).quotes(math.inf) for m in mus]
+    return np.array([b for b, _ in rows]), np.array([a for _, a in rows])
 
 
 def _expm_metzler(B: np.ndarray) -> np.ndarray:
