@@ -3474,3 +3474,110 @@ Design notes:
 Next: an intraday clock in the calibration (fit blocks with the morning and
 afternoon rate profiles, or moments normalized by each block's activity),
 then the marked flow on the book page.
+
+## 2026-12-03: flow and clock in the microprice state, fill-weighted kappa
+
+Built:
+
+- `micro.Aux`: any extra discrete state with a mirror permutation. `fit(...,
+  aux=)` runs the symmetrized Stoikov chain on (spread, imbalance, aux);
+  `memory=` is now a special case of it. `joint` multiplies two states and
+  composes their mirrors.
+- `micro.moved` (sign of the last mid move and its age, cut at given edges) and
+  `micro.age`, both evaluable at arbitrary query times, not only at book updates.
+- `micro.takes`: aggressor side of every execution batch in ITCH, on the same
+  clock as `tops`.
+- `micro.intensities` evaluates a fitted Hawkes model on those takes just after
+  each query time (a take at the same nanosecond counts), `flow` buckets the
+  signed intensity imbalance and `heat` the total intensity against the day's
+  rate.
+- `micro.direct`: the model-free alternative. Mean mid change over the next k
+  mid moves per state, mirrored; `micro.ahead` gives the change after k moves
+  from every row.
+- `micro.chain` now drops states that cannot reach a mid move through no-move
+  transitions. A state seen only as x -> x at the end of a segment made I - Q
+  singular once the aux state made the space larger.
+- `hawkes.fit(max_beta=)`, so the decay can be bounded or pinned.
+- `FlowLean.fit(weights=)` (weighted least squares) and `bots.excess`, the
+  forecast after every print.
+- `glft.drift_table` and `DriftGLFT`, which reads the flow forecast divided by
+  the horizon as a GLFT drift and interpolates the quote table. `GLFT.rows` is
+  the hook.
+- `examples/micro_state.py` (six symbols, seven states, chain and direct) and
+  `examples/fill_kappa.py` (pilots, 12,000 GLFT sessions).
+
+Checks:
+
+- On a simulated chain with a hidden three-level regime in the state, `fit`
+  recovers the closed-form g* within 0.03 ticks and the mirror holds exactly;
+  `direct` with 20 moves matches g* within 0.06 and its one-move mean matches
+  G1 within 0.005.
+- `moved` with one infinite edge equals `last_move`; ages at query times by
+  hand; `takes` on a scripted feed with a two-order sweep, a replace and a
+  delete.
+- `intensities` against `Tracker` updated by hand, including a take at the
+  query instant; a per-second model and its per-minute rescaling (mu, alpha and
+  beta all times 60) agree.
+- Pinned-decay Hawkes fit recovers the branching matrix of a simulated process
+  and a wrong pinned decay has lower likelihood.
+- Weighted kappa equals the WLS formula, unit weights give the old fit,
+  forecast weights recover a planted 0.4 impact (mean over five seeds).
+- `drift_table` at zero drift equals the model's quotes; drift moves bids and
+  asks the right way; `DriftGLFT` at zero lean quotes like GLFT and clips at
+  the table edge.
+
+Measured, microprice states (fit on one half of the day, tested on the other,
+one-second grid):
+
+- The free single-exponential Hawkes MLE on market orders gives decays of
+  1,500 to 11,000 per second on all six names, so it only sees the burst inside
+  a millisecond. Pinned at 1/s the self-excitation is 0.46 to 0.74.
+- Slope of the change after five moves on the prediction, plain chain vs flow
+  1 s chain vs flow 1 s direct: MSFT 0.88 / 0.44 / 0.86, QQQ 0.96 / 0.62 /
+  0.98, AAPL 0.57 / 0.16 / 0.67, INTC 1.75 / 0.64 / 0.80. AAPL's flow chain has
+  out-of-sample R^2 of -1.9 over two moves.
+- CSCO, balanced one-tick book during hot 1 s buying: chain g* +0.61 ticks,
+  morning mean over the next five moves -0.08.
+- Best R^2 over two moves is within 0.02 of the plain chain on five names
+  (INTC 0.067 to 0.083 with the clock or direct plain); AAPL's linear fit gets
+  0.036 against 0.010.
+- Direct plain brings the large-tick slopes from 1.46 to 1.75 down to 0.78 to
+  0.94.
+
+Measured, fill-weighted kappa (1000 sessions a row, paired by seed):
+
+- Unconditional kappa 0.256; at the bot's fills 0.456; iterated pilots 0.425,
+  0.402; forecast-weighted 0.195.
+- P&L against 1x: 1.5x +4.1 (2.7), 2x +8.6 (2.7), 3x +5.0 (2.6), fill-weighted
+  +0.2 (2.9), forecast-weighted -7.0 (2.9), drift 1x -7.8 (3.0), drift
+  fill-weighted -11.6 (3.1).
+
+Design notes:
+
+- The first micro_state run read each state at the last book update, the way
+  the chain is fitted. On a one-second grid that is stale: a Hawkes intensity
+  with a 0.2 ms decay recorded at the last update says "hot" for seconds after
+  the burst. States are now computed at the query instant.
+- The flow chain failure is the sticky-flag problem from the last-move work,
+  only bigger. Moves inside a burst go the same way, the chain sees the hot
+  state persist over many book updates and adds the drift move after move,
+  while the intensity actually decays in clock time and the price partly
+  reverts. The direct estimator on the same state is calibrated on the liquid
+  names, so the information is there and the Markov assumption is what fails.
+  A chain in clock time, or with the decay of the state modelled between
+  events, is the honest fix.
+- Paired seeds do not pair here. Any change in the quotes sends a session down
+  a different path, so paired differences have about the same se as unpaired
+  ones. Nearby kappas (0.385 and 0.402) differ by 3.9 ticks, about one paired
+  se (2.7 to 2.9); the
+  sweep has a broad optimum near 2x and the fill-weighted fit lands inside it
+  without picking its peak.
+- `DriftGLFT` shifts both quotes more than the price shift does (about 1.6
+  times at zero inventory in the closed-form approximation), so the loss is
+  not from leaning too little. The -k mu q term makes the bot hold inventory
+  in the forecast's direction, which looks like the cost, but I have not run
+  the attribution on those rows.
+
+Next: a clock-time version of the state chain (continuous-time transitions
+between book events, so a decaying intensity is part of the model), attribution
+on the drift rows, then the intraday clock in the agent calibration.
