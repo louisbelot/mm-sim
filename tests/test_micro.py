@@ -144,6 +144,15 @@ def test_fit_recovers_known_chain():
     assert m.counts.sum() == 200_000
 
 
+def test_chain_drops_states_that_never_reach_a_move():
+    cur = np.array([0, 0, 1, 1, 0, 2, 2])
+    nxt = np.array([1, 0, 0, 1, 2, 2, 2])
+    dm = np.array([2, 0, -2, 0, 0, 0, 0])
+    c = chain(cur, nxt, dm, 3)
+    assert list(c.states) == [0, 1]
+    assert np.all(np.isfinite(c.gstar()))
+
+
 def test_fit_drops_wide_spreads_and_jumps():
     top = Tops(
         np.arange(6.0),

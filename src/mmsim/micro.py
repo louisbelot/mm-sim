@@ -122,7 +122,8 @@ def chain(cur: np.ndarray, nxt: np.ndarray, dm: np.ndarray, size: int) -> Chain:
     while True:
         seen = np.zeros(size, dtype=bool)
         seen[cur[keep]] = True
-        drop = keep & ~seen[nxt]
+        live = _reaches_a_move(cur[keep], nxt[keep], dm[keep] != 0, size)
+        drop = keep & ~(seen[nxt] & live[cur] & live[nxt])
         if not drop.any():
             break
         keep &= ~drop
@@ -138,6 +139,17 @@ def chain(cur: np.ndarray, nxt: np.ndarray, dm: np.ndarray, size: int) -> Chain:
     np.add.at(T, (c[move], np.searchsorted(K, d[move] / 2)), 1.0)
     total = Q.sum(axis=1) + R.sum(axis=1)
     return Chain(states, Q / total[:, None], T / total[:, None], R / total[:, None])
+
+
+def _reaches_a_move(cur: np.ndarray, nxt: np.ndarray, move: np.ndarray, size: int) -> np.ndarray:
+    live = np.zeros(size, dtype=bool)
+    live[cur[move]] = True
+    while True:
+        more = live.copy()
+        more[cur[~move & live[nxt]]] = True
+        if np.array_equal(more, live):
+            return live
+        live = more
 
 
 @dataclass(frozen=True)
