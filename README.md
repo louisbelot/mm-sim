@@ -2027,6 +2027,76 @@ version improves out-of-sample R^2 by more than 0.02 anywhere. The last move is
 not what the chain is missing. `examples/micro_memory.py` prints all six symbols
 and four memory lengths in a few seconds.
 
+### Market-order flow and the clock in the state
+
+Two more things a trader watches next to the queues: how long ago the mid last
+moved, and whether market orders have just been arriving on one side. Both go
+into the chain the same way the last move did. `micro.Aux` is any extra state
+with a mirror permutation, `joint` combines two of them, and `fit(..., aux=...)`
+runs the same symmetrized chain on the larger state.
+
+- `moved(top, edges)` is the clock: the sign of the last mid move and how long
+  ago it was, cut at the given ages. With one infinite edge it is the old
+  `last_move` flag (a test checks this).
+- `takes(msgs)` pulls the aggressor side of every execution batch from ITCH,
+  `intensities` evaluates a fitted two-sided Hawkes model on them, and `flow`
+  buckets (lambda_buy - lambda_sell) / (lambda_buy + lambda_sell). `heat` buckets
+  the total intensity against the day's average rate instead, which is unsigned.
+- `direct(top, moves=5, aux=...)` skips the chain: it averages the mid change
+  over the next five mid moves in every state (mirrored the same way). On a
+  simulated chain where the state really is Markov, it agrees with g* within
+  0.06 ticks and its first-move average with G1 within 0.005.
+
+Every state is fitted on one half of the day and its edges are terciles from
+that half. Out of sample, the state is evaluated at the query time on the
+one-second grid (intensity decayed to that instant, age measured up to it),
+not at the last book update the chain was fitted on.
+
+The single-exponential Hawkes MLE on market orders picks a decay of 1,500 to
+11,000 per second on all six names, so its intensity describes the sub-
+millisecond burst after a sweep and is back to baseline long before the next
+grid point. To get a state that lives on the scale of seconds I also fit the
+same model with the decay pinned at 1 per second (`hawkes.fit(min_beta=1,
+max_beta=1)`); its self-excitation ratios come out at 0.46 to 0.74.
+
+Out of sample, slope of the change after five mid moves on the prediction (se,
+30-minute clusters):
+
+| symbol | plain chain | plain direct | flow 1 s chain | flow 1 s direct | clock chain |
+|--------|-------------|--------------|----------------|-----------------|-------------|
+| CSCO   | 1.36 (0.27) | 0.84 (0.14)  | 0.60 (0.12)    | 0.78 (0.14)     | 0.93 (0.17) |
+| INTC   | 1.75 (0.32) | 0.94 (0.17)  | 0.64 (0.14)    | 0.80 (0.16)     | 0.98 (0.16) |
+| CMCSA  | 1.52 (0.21) | 0.78 (0.12)  | 0.76 (0.14)    | 0.54 (0.09)     | 0.81 (0.11) |
+| MSFT   | 0.88 (0.05) | 0.87 (0.06)  | 0.44 (0.02)    | 0.86 (0.05)     | 0.68 (0.04) |
+| AAPL   | 0.57 (0.11) | 0.56 (0.11)  | 0.16 (0.01)    | 0.67 (0.03)     | 0.38 (0.08) |
+| QQQ    | 0.96 (0.04) | 0.99 (0.05)  | 0.62 (0.04)    | 0.98 (0.05)     | 0.86 (0.04) |
+
+![chain g* against direct averages by flow state, and calibration](docs/micro_state.png)
+
+The flow chain is the clearest failure in this repo so far. On CSCO it says a
+balanced one-tick book during hot buying is worth +0.61 ticks; the morning's own
+data says the mean change over the next five moves from that state is -0.08.
+Inside a burst consecutive moves go the same way, so the chain learns that the
+hot state moves the price up, and because the state is sticky across book
+updates it keeps adding that drift move after move. The intensity really decays
+in clock time, which the event-time chain cannot see, and after a burst the
+price partly comes back. The same sticky-state mechanism as the permanent
+last-move flag, only larger: the flow chain is too big by a factor of 1.6
+to 2.3 on MSFT and QQQ and about 6 on AAPL, where its out-of-sample R^2 over two moves is
+-1.9. The direct average on the same state is close to calibrated on the liquid
+names (0.86, 0.67, 0.98), so the state carries information and the chain is
+what breaks.
+
+None of it predicts much better. Over two mid moves the best R^2 per symbol is
+within 0.02 of the plain chain everywhere but AAPL, where the linear fit gets
+0.036 against 0.010 and no chain state helps. INTC goes from 0.067 to 0.083 with
+the clock or with the direct plain estimator, and the linear fit on imbalance,
+last move and the 1 s flow sign matches that (0.084). The direct plain
+estimator does fix one old problem: the large-tick names whose chain g* was 1.5
+to 1.75 times too small drop to 0.78 to 0.94. It helps R^2 on INTC and QQQ
+and costs CSCO and CMCSA at 10 s (0.044 to 0.027, 0.039 to 0.011). `examples/micro_state.py` prints every state and both estimators for six
+symbols in about four minutes.
+
 ## Order-flow imbalance
 
 Cont, Kukanov and Stoikov (2014) explain price changes with one number: the
