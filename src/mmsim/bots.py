@@ -18,21 +18,25 @@ from .sim import Agent, Context, Print
 class FlowLean:
     def __init__(self, model: Hawkes, kappa: float, horizon: float = math.inf) -> None:
         self.kappa = kappa
+        self.horizon = horizon
         self.tracker = Tracker(model, horizon)
 
     @classmethod
     def fit(
-        cls, model: Hawkes, times: np.ndarray, marks: np.ndarray, tape: Tape, horizon: float
+        cls,
+        model: Hawkes,
+        times: np.ndarray,
+        marks: np.ndarray,
+        tape: Tape,
+        horizon: float,
+        weights: np.ndarray | None = None,
     ) -> FlowLean:
-        tr = Tracker(model, horizon)
-        x = np.empty(len(times))
-        for n, (t, m) in enumerate(zip(times, marks, strict=True)):
-            tr.update(t, m)
-            e = tr.excess(t)
-            x[n] = e[Side.BUY] - e[Side.SELL]
+        x = excess(model, times, marks, horizon)
         ok = times + horizon <= tape.t[-1]
         y = tape.at(times[ok] + horizon) - tape.at(times[ok])
-        return cls(model, float(x[ok] @ y / (x[ok] @ x[ok])), horizon)
+        w = np.ones(ok.sum()) if weights is None else np.asarray(weights, dtype=float)[ok]
+        x = x[ok]
+        return cls(model, float((w * x) @ y / ((w * x) @ x)), horizon)
 
     def observe(self, p: Print) -> None:
         self.tracker.update(p.t, p.side)
@@ -43,6 +47,16 @@ class FlowLean:
 
     def lean(self, ctx: Context) -> float:
         return self.shift(ctx.t)
+
+
+def excess(model: Hawkes, times: np.ndarray, marks: np.ndarray, horizon: float) -> np.ndarray:
+    tr = Tracker(model, horizon)
+    x = np.empty(len(times))
+    for n, (t, m) in enumerate(zip(times, marks, strict=True)):
+        tr.update(t, m)
+        e = tr.excess(t)
+        x[n] = e[Side.BUY] - e[Side.SELL]
+    return x
 
 
 class RegimeLean:
