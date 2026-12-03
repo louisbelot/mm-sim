@@ -15,6 +15,7 @@ from mmsim.micro import (
     joint,
     last_move,
     moved,
+    takes,
 )
 
 B, S = Side.BUY, Side.SELL
@@ -55,6 +56,23 @@ def test_moved_with_one_endless_edge_is_last_move():
     bid = 100 + np.cumsum(rng.integers(-1, 2, 200))
     top = ladder(np.arange(200.0), bid, bid + 1 + rng.integers(0, 2, 200))
     assert np.array_equal(moved(top, [math.inf]).x, last_move(top))
+
+
+def test_takes_names_the_aggressor_once_per_sweep():
+    msgs = [
+        at(1.0, "A", 1, B, 100, 5),
+        at(1.0, "A", 2, S, 101, 5),
+        at(1.0, "A", 3, S, 101, 5),
+        at(2.0, "E", 2, qty=5),
+        at(2.0, "E", 3, qty=2),
+        at(3.0, "U", 1, px=100, qty=5, new=4),
+        at(4.0, "C", 4, px=100, qty=1),
+        at(5.0, "D", 3),
+        at(6.0, "E", 4, qty=4),
+    ]
+    t, side = takes(msgs)
+    assert t == pytest.approx([2.0, 4.0, 6.0])
+    assert list(side) == [B, S, S]
 
 
 def test_joint_flip_is_the_product_of_flips():
