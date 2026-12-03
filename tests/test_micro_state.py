@@ -1,3 +1,5 @@
+import math
+
 import numpy as np
 import pytest
 
@@ -8,9 +10,11 @@ from mmsim.micro import (
     Chain,
     K,
     Tops,
+    age,
     fit,
     joint,
     last_move,
+    moved,
 )
 
 B, S = Side.BUY, Side.SELL
@@ -29,6 +33,28 @@ def ladder(t, bid, ask):
         np.ones(n, dtype=np.int64),
         np.ones(n, dtype=np.int64),
     )
+
+
+def test_moved_buckets_age_and_sign():
+    top = ladder(
+        [0.0, 1.0, 1.5, 4.0, 4.2, 9.0, 9.1],
+        [100, 100, 101, 101, 100, 100, 100],
+        [101, 101, 102, 102, 101, 101, 102],
+    )
+    assert age(top) == pytest.approx([np.inf, np.inf, 0, 2.5, 0, 4.8, 0])
+    a = moved(top, [0.5, 3.0])
+    assert list(a.x) == [2, 2, 4, 3, 0, 2, 4]
+    assert list(a.flip) == [4, 3, 2, 1, 0]
+    q = [0.5, 1.2, 1.7, 5.0, 4.3, 9.05]
+    assert age(top, q) == pytest.approx([np.inf, np.inf, 0.2, 0.8, 0.1, 4.85])
+    assert list(moved(top, [0.5, 3.0], q).x) == [2, 2, 4, 1, 0, 2]
+
+
+def test_moved_with_one_endless_edge_is_last_move():
+    rng = np.random.default_rng(1)
+    bid = 100 + np.cumsum(rng.integers(-1, 2, 200))
+    top = ladder(np.arange(200.0), bid, bid + 1 + rng.integers(0, 2, 200))
+    assert np.array_equal(moved(top, [math.inf]).x, last_move(top))
 
 
 def test_joint_flip_is_the_product_of_flips():
