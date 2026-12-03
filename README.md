@@ -1124,6 +1124,63 @@ The lean costs money where there is nothing to read: on Poisson flow the same
 fitted model sees bursts that predict nothing, and GLFT gives up 11.7 ticks a
 session (se 1.8). The signal has to be fitted on the flow it trades against.
 
+### Fitting kappa where the bot fills
+
+The regression kappa weights every market order the same, but a market maker
+only cares about the ones that hit it. `FlowLean.fit(..., weights=...)` is
+weighted least squares on the same forecast, and `bots.excess` returns the
+forecast after every print so a caller can build the weights. Fitting on the
+prints that actually filled GLFT in 200 pilot sessions, weighted by the shares
+filled, gives kappa 0.456 against 0.256 over all market orders: per unit of
+forecast, the move after a fill is 1.8 times the move after an average print.
+The bot gets filled when it is at the touch on the side a burst is hitting,
+which is where the forecast understates what is coming. Rerunning the pilot
+with the new kappa moves it to 0.425 and then 0.402, because a bot that leans
+harder fills less in the worst bursts; it settles near 1.57 times the
+unconditional fit. Weighting by the size of the forecast instead goes the other
+way (0.195): the binned curve over all prints flattens above two units of
+excess, so the biggest forecasts overstate the move.
+
+Over 1000 sessions per row, paired by seed (GLFT, gamma 0.3, Hawkes flow):
+
+| lean                     | kappa | mean P&L (se) | fills | vs 1x (se)  |
+|--------------------------|-------|---------------|-------|-------------|
+| none                     | 0     | -61.5 (2.5)   | 220   | -26.8 (3.1) |
+| 1x                       | 0.256 | -34.8 (2.1)   | 188   | 0           |
+| 1.5x                     | 0.385 | -30.7 (1.9)   | 176   | +4.1 (2.7)  |
+| 2x                       | 0.513 | -26.2 (1.8)   | 165   | +8.6 (2.7)  |
+| 3x                       | 0.769 | -29.8 (1.7)   | 154   | +5.0 (2.6)  |
+| forecast-weighted        | 0.195 | -41.7 (2.2)   | 193   | -7.0 (2.9)  |
+| fill-weighted            | 0.402 | -34.6 (2.0)   | 173   | +0.2 (2.9)  |
+| GLFT drift, 1x           | 0.256 | -42.5 (2.2)   | 193   | -7.8 (3.0)  |
+| GLFT drift, fill-weighted| 0.402 | -46.3 (2.3)   | 182   | -11.6 (3.1) |
+
+![move after prints and after fills, and P&L by lean](docs/fill_kappa.png)
+
+The fill-weighted fit explains why the sweep wants more than 1x, and it lands
+inside the range that does better (1.5x to 3x are 4 to 9 ticks ahead of 1x).
+It does not pick the best point: its own row is no better than 1x, and a kappa
+4% away (the 1.5x row) is 3.9 ticks better. Pairing by seed barely helps here,
+since any change in the quotes sends the session down a different path, so
+differences of a few ticks between nearby kappas are not resolved at 1000
+sessions. What the data supports is a broad optimum around 2x, with the fill
+fit as a way to land in it without a sweep.
+
+The other idea was to give GLFT the forecast as a drift instead of shifting the
+price: `DriftGLFT` precomputes the GLFT quote table for 121 drifts between -6
+and 6 ticks a minute (`glft.drift_table`) and interpolates at the current
+forecast divided by the horizon. It loses to the price shift at every kappa
+tried, by 7.8 ticks at 1x. It is not that the drift is too weak: in the GLFT
+closed-form approximation a drift mu moves both quotes by mu c / (gamma
+sigma^2), which with these parameters is about 1.6 times the price shift at
+zero inventory. The difference is the -k mu q term, which makes the bot
+content to hold inventory in the direction of the forecast. My reading is that
+it stays long through a buying burst, the forecast decays within seconds, and
+it is left with the position the price shift would have sold into the burst;
+it also fills more (193 against 188). I have not split the drift rows by
+attribution to confirm that. `examples/fill_kappa.py` runs
+the pilots and 12,000 sessions in about 30 minutes on 16 cores.
+
 ## P&L attribution
 
 `attribution.attribute(fills, tape, horizon, end)` splits a session's P&L
@@ -2094,7 +2151,8 @@ the clock or with the direct plain estimator, and the linear fit on imbalance,
 last move and the 1 s flow sign matches that (0.084). The direct plain
 estimator does fix one old problem: the large-tick names whose chain g* was 1.5
 to 1.75 times too small drop to 0.78 to 0.94. It helps R^2 on INTC and QQQ
-and costs CSCO and CMCSA at 10 s (0.044 to 0.027, 0.039 to 0.011). `examples/micro_state.py` prints every state and both estimators for six
+and costs CSCO and CMCSA at 10 s (0.044 to 0.027, 0.039 to 0.011).
+`examples/micro_state.py` prints every state and both estimators for six
 symbols in about four minutes.
 
 ## Order-flow imbalance
