@@ -239,6 +239,26 @@ def moved(top: Tops, edges: Sequence[float], at=None) -> Aux:
     return _signed(sign if at is None else sign[top.index(at)], k, len(edges))
 
 
+def takes(msgs: Sequence[Msg], tick: int = 100) -> tuple[np.ndarray, np.ndarray]:
+    side: dict[int, Side] = {}
+    rows = []
+    for batch in batches(list(on_grid(msgs, tick))):
+        hit = set()
+        for m in batch:
+            match m.kind:
+                case "A" | "F":
+                    side[m.ref] = m.side
+                case "U":
+                    side[m.new] = side.pop(m.ref)
+                case "D":
+                    side.pop(m.ref)
+                case "E" | "C":
+                    hit.add(side[m.ref].opposite)
+        rows += [(batch[0].t / NS_PER_MINUTE, int(s)) for s in sorted(hit)]
+    a = np.array(rows, dtype=float).reshape(-1, 2)
+    return a[:, 0], a[:, 1].astype(np.int64)
+
+
 def joint(a: Aux, b: Aux) -> Aux:
     return Aux(a.x * b.n + b.x, (a.flip[:, None] * b.n + b.flip[None, :]).ravel())
 
