@@ -105,6 +105,17 @@ def test_fit_recovers_the_parameters():
     assert g.loglik(times, marks, T) >= h.loglik(times, marks, T)
 
 
+def test_fit_with_a_pinned_decay():
+    h = Hawkes.symmetric(2.0, 0.55, 0.15, 5.0)
+    T = 20_000.0
+    times, marks = h.simulate(T, random.Random(6))
+    g = fit(times, marks, T, 2, min_beta=5.0, max_beta=5.0)
+    assert g.beta == pytest.approx(np.full((2, 2), 5.0))
+    assert np.allclose(g.branching, h.branching, atol=0.04)
+    slow = fit(times, marks, T, 2, min_beta=0.5, max_beta=0.5)
+    assert slow.loglik(times, marks, T) < g.loglik(times, marks, T)
+
+
 def test_symmetric_keeps_the_mean_rate():
     h = Hawkes.symmetric(0.94, 0.6, 0.1, 6.0)
     assert np.allclose(h.mean_rate(), [0.94, 0.94])
