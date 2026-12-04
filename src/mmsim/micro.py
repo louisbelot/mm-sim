@@ -283,6 +283,7 @@ def generator(top: Tops, n_imb: int = 11, n_spread: int = 2, aux: Aux | None = N
     return Generator(states, shape, rates / h, moves / h, sizes / h, hold[states] / 2)
 
 
+
 def _since(top: Tops) -> tuple[np.ndarray, np.ndarray]:
     dm = np.diff(top.bid + top.ask, prepend=top.bid[0] + top.ask[0])
     pos = np.maximum.accumulate(np.where(dm != 0, np.arange(len(dm)), -1))
@@ -293,6 +294,15 @@ def last_move(top: Tops, ttl: float = math.inf) -> np.ndarray:
     pos, sign = _since(top)
     fresh = np.arange(len(pos)) - pos < ttl
     return np.where(fresh, sign + 1, 1).astype(np.int64)
+
+
+def run(top: Tops, cap: int) -> Aux:
+    d = np.sign(np.diff(top.bid + top.ask))
+    sg = d[d != 0]
+    start = np.maximum.accumulate(np.where(np.diff(sg, prepend=0) != 0, np.arange(len(sg)), 0))
+    c = np.r_[0, np.minimum(np.arange(len(sg)) - start + 1, cap)]
+    j = np.r_[0, np.cumsum(d != 0)]
+    return _signed(np.r_[0, sg][j], cap - c[j], cap)
 
 
 def _signed(sign: np.ndarray, k: np.ndarray, nb: int) -> Aux:
