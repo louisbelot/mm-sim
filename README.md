@@ -2530,12 +2530,74 @@ touch or pull, and a pulled order rejoins at the back of the queue. The
 microprice rule steps one tick back instead, so its order is already in the
 queue when the price comes to it, and those fills are much less toxic (adverse
 -0.39 against -0.51 on INTC). The fill rate and impact the model was calibrated
-with also come from a bot that never pulls and so sits near the front. Letting
-the model choose between the touch and one tick back is the next step.
+with also come from a bot that never pulls and so sits near the front. The
+next section lets the model choose between the touch and one tick back.
 
 eps is negative on most fits: right after the tick-through the new touch is
 thin and the microprice expects part of the move back. The move itself is in
 `impact`. The example runs 432 sessions and 24 solves in about 6 minutes.
+
+### Depth as a control
+
+`alpha.Model` now has a second kind of market order. Of the lam market orders
+per side and minute, lam2 sweep through the touch and reach one tick back.
+They move the mid by `impact2` and kick alpha by `eps2`; the other
+lam - lam2 move it by `impact` and kick it by `eps`. Each side of the HJB then
+picks the best of three: no quote, the touch (filled by both kinds, edge
+s/2 - impact or s/2 - impact2), or one tick back (filled only by sweeps, edge
+s/2 + tick - impact2). `Solution` gains `bid_back` and `ask_back`,
+`Solution.depth(a, q)` returns 0, 1 or 2, and `bots.AlphaDepth` quotes one
+tick behind the others' best bid or ask when the policy says 2. The Monte
+Carlo in `alpha.simulate` draws the sweeps too, and the tests check that
+sweeps priced like ordinary orders change nothing, that the depth policy's
+value matches 80,000 simulated paths, that it dominates the same quotes forced
+to the touch, that it is mirror symmetric, and that along alpha and inventory
+the bid only ever goes touch, then back, then off.
+
+The calibration reuses the flat-quoter idea. A second flat bot always quotes
+one tick back, and its fills give lam2, `impact2` and `eps2` by the same
+`fill_fit`. Back fills are a subset of the touch bot's fills (a sweep that
+reaches the second level went through the first), so the touch bot's averages
+are split: impact = (lam impact_touch - lam2 impact2) / (lam - lam2), and the
+same for eps. eta comes from Var(alpha) = (eta^2 + 2 (lam - lam2) eps^2 +
+2 lam2 eps2^2) / (2 zeta).
+
+The surprise is how rarely a quote one tick back fills on a large-tick name.
+In six 30-minute sessions per half, the back quoter was filled 2 and 1 times on
+CSCO, 4 and 3 on INTC, 2 and 0 on CMCSA, 34 and 6 on MSFT, 11 and 2 on QQQ, and
+176 and 74 on AAPL. My reading is that a level which has just become the
+touch holds a long queue, and the price usually comes back before it trades
+through. With fewer than 10
+back fills there is nothing to fit, so those halves keep the touch-only model.
+That also changes what I said above about the microprice rule: its edge on the
+large-tick names cannot come from fills one tick back, because there are almost
+none. Stepping back is, in practice, the same as pulling.
+
+![net dollars per session and adverse selection, with the back quoter and the depth model](docs/depth_quotes.png)
+
+| symbol | quotes    | P&L (se)       | adverse | $/session | shares/session |
+|--------|-----------|----------------|---------|-----------|----------------|
+| MSFT   | back      | 25.834 (15.024)| 1.311   | 77.7      | 301            |
+| MSFT   | cjp alpha | -0.009 (0.117) | -0.633  | -0.9      | 9,631          |
+| MSFT   | cjp depth | -0.016 (0.117) | -0.640  | -1.5      | 9,622          |
+| AAPL   | back      | -0.775 (2.083) | -1.247  | -11.6     | 1,497          |
+| AAPL   | micro 0.0 | -0.867 (0.342) | -1.995  | -553.8    | 63,896         |
+| AAPL   | cjp alpha | no fills       |         | 0         | 0              |
+| AAPL   | cjp depth | 2.217 (2.498)  | 1.074   | 13.9      | 627            |
+| QQQ    | cjp alpha | 0.046 (0.199)  | -0.530  | 4.0       | 8,688          |
+| QQQ    | cjp depth | 0.048 (0.199)  | -0.539  | 4.2       | 8,781          |
+
+On AAPL the touch costs 1.85 ticks of impact against a half spread of about
+1.47, so the touch-only model never quotes. One tick back the edge is
+s/2 + 1 - 2.32, a little positive, and at q = 0 every quote the depth model
+posts sits there. It is the only quoter on AAPL with a
+positive mean, 13.9 dollars a session on 627 shares, with positive markouts
+(+1.07 cents a share after a minute), but the standard error is as large as
+the mean. On MSFT and QQQ the morning fit puts a third and a quarter of the
+q = 0 quotes one tick back; it moves the dollars by less than one, inside the
+noise. On CSCO, INTC and CMCSA the depth model is the touch model.
+`examples/depth_quotes.py` replays 390 sessions and runs 24 solves in about 7
+minutes.
 
 ## How fast the signal goes stale
 
