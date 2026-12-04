@@ -2239,6 +2239,86 @@ of it beats the plain chain (0.044 and 0.039) or the linear fit. On MSFT, AAPL
 and QQQ the generator and the event chain are within 0.007. `examples/micro_clock.py`
 runs six symbols in about nine minutes on six workers.
 
+## Run length and holding times in the microprice
+
+Two ways to give the microprice a memory of the path. The first puts the
+current run in the state: `micro.run(top, cap)` is the signed count of
+consecutive mid moves in the same direction (a reversal restarts it at one),
+capped at 3, so the state is (spread, imbalance, run) with seven run values.
+It only changes at a mid move, so the event chain stays well defined, and with
+cap 1 it is the sticky last-move flag from earlier. The second keeps the plain
+state and changes the clock: `micro.renewal` fits a semi-Markov chain (a
+Markov renewal process, as in Swishchuk and Vadori's limit order book models)
+where the time spent in a state has its own empirical distribution instead of
+an exponential one.
+
+The renewal fit cuts the top-of-book series into sojourns: a sojourn starts
+when the state changes or the mid moves and ends at the next such event. Each
+sojourn gives a holding time, the next state and the mid change. On a grid of
+step dt the kernel A_l[i, j] is the share of sojourns from i that end in j
+after l steps, and a_l[i] the mid change they carry. The mean change over l
+steps from a fresh entry solves the discrete Markov renewal equation
+
+    m(l) = sum_{k=0..l} (a_k + A_k m(l - k))
+
+with the k = 0 term moved to the left, so one LU factorization of I - A_0
+handles sojourns shorter than half a step. The forecast at a query time also
+uses how long the book has already sat in its state: with age a (in steps) and
+survival S_i(a), the share of sojourns from i lasting at least a steps,
+
+    m_i(h | a) = sum_{k=a..a+h} (a_k[i] + A_k[i, :] m(h - k + a)) / S_i(a)
+
+which at age 0 is m(h). The tests check three things against independent
+references. With exponential holding times the fit matches the closed form of
+the two-state chain within 6% and forgets its age. With clockwork data (one
+tick up every second) the 2.5 s forecast is exactly 2 from a fresh entry and 3
+from an age of 0.8 s, where an exponential clock says 2.5 for both. With
+gamma(4) holding times it matches a 200,000-path simulation (0.088 against
+0.086 at h = 0.1, where the exponential generator with the same rates says
+0.247).
+
+![chain propagation by state; clock forecasts by horizon](docs/micro_path.png)
+
+The run state makes the chain worse. The plain chain under-propagates on the
+large-tick names: on the morning fit, the direct five-move average regressed
+on the chain's five-move expectation has slope 1.44 (CSCO), 1.81 (INTC) and
+1.79 (CMCSA) while the first move agrees (1.04 to 1.27). Adding the run
+overshoots the other way, to 0.48 to 0.60, and even the first move goes wrong
+(0.58 to 0.80). On CSCO's one-tick spread with a balanced book the run chain
+says +0.39 ticks after three up moves; the direct average from the same state
+is -0.14. Out of sample the run chain's 10 s R^2 is -0.24, -0.11 and -0.12 on
+the three names against 0.044, 0.032 and 0.038 for the plain chain. On a
+simulated Markov chain with the same run state the chain and the direct
+average agree within 0.05 (a test), so the gap is the data: the run label is
+constant between moves, but the book states it passes through depend on how
+the queues refilled after the last move, which the label does not see. The
+direct average on the run state is honest (R^2 0.006, 0.013, -0.028) but no
+better than the plain chain either.
+
+Holding times help at short horizons and only there. The right panel scores
+three clock forecasts from the plain state on the other half of the day: the
+exponential generator fitted on the same events, the renewal chain from a
+fresh entry, and the renewal chain at the observed age.
+
+| symbol | 0.5 s exp | 0.5 s fresh | 0.5 s renewal | 2 s exp | 2 s renewal | 10 s exp | 10 s renewal |
+|--------|-----------|-------------|---------------|---------|-------------|----------|--------------|
+| CSCO   | -0.0050   | -0.0601     | 0.0137        | 0.0262  | 0.0388      | 0.0424   | 0.0403       |
+| INTC   | -0.0002   | -0.0080     | 0.0282        | 0.0381  | 0.0432      | 0.0319   | 0.0317       |
+| CMCSA  | 0.0230    | 0.0040      | 0.0331        | 0.0481  | 0.0528      | 0.0389   | 0.0389       |
+| MSFT   | 0.0000    | -0.0037     | 0.0189        | 0.0236  | 0.0250      | 0.0101   | 0.0101       |
+| AAPL   | 0.0001    | 0.0001      | 0.0037        | 0.0002  | 0.0010      | -0.0011  | -0.0009      |
+| QQQ    | 0.0262    | 0.0297      | 0.0424        | 0.0349  | 0.0334      | 0.0121   | 0.0120       |
+
+At 0.5 s the aged renewal forecast wins on all six names, while the fresh one
+is worse than exponential: the gain comes from the age, not from the shape of
+the holding distribution. A query lands in the middle of a sojourn, and a
+state that has already been quiet for a while is likely to stay quiet, which
+the exponential clock cannot express. By 10 s hundreds of book events have
+happened and only the mean holding time matters, so all three agree within 0.003.
+Ages past every training sojourn of that state (0.5% to 5% of test points,
+most on AAPL) get no forecast. `examples/micro_path.py` runs six symbols in
+about a minute on six workers.
+
 ## Order-flow imbalance
 
 Cont, Kukanov and Stoikov (2014) explain price changes with one number: the
