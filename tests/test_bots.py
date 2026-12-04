@@ -18,7 +18,7 @@ from mmsim.bots import (
 )
 from mmsim.detect import Filter
 from mmsim.flow import CSTParams, ZeroIntelligence
-from mmsim.glft import Model, drift_table
+from mmsim.glft import Model, decay_table, drift_table
 from mmsim.sim import Print, Simulator
 
 
@@ -319,3 +319,15 @@ def test_drift_glft_reads_the_lean_as_a_drift():
     for v, row in ((-0.5, 0), (-5.0, 1)):
         want = (math.floor(100.5 - bids[row, 5]), max(math.ceil(100.5 + asks[row, 5]), 100))
         assert drift_targets(v, 2) == want
+
+
+def test_decaying_drift_scales_the_shift_to_an_initial_rate():
+    rho = 3.0
+    mus = np.linspace(-4, 4, 81)
+    ctx = SimpleNamespace(mid=100.5, bid=99, ask=102, position=2, t=1.0)
+    bot = DriftGLFT(BOOK, Shift(-0.5), mus, rho=rho)
+    mu0 = -0.5 * rho / (1 - math.exp(-rho * 0.5))
+    assert bot.drift(1.0) == pytest.approx(mu0)
+    bids, asks = decay_table(BOOK, np.array([mu0]), rho)
+    want = (math.floor(100.5 - bids[0, 5]), max(math.ceil(100.5 + asks[0, 5]), 100))
+    assert bot.targets(ctx) == want
