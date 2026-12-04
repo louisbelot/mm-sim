@@ -22,6 +22,10 @@ class Model:
     varphi: float = 0.0
     Q: int = 10
     n: int = 100
+    lam2: float = 0.0
+    impact2: float = 0.0
+    eps2: float | None = None
+    tick: float = 1.0
 
     @property
     def alpha(self) -> np.ndarray:
@@ -38,6 +42,8 @@ class Solution:
     h: np.ndarray
     bid: np.ndarray
     ask: np.ndarray
+    bid_back: np.ndarray | None = None
+    ask_back: np.ndarray | None = None
 
     @property
     def Q(self) -> int:
@@ -54,32 +60,66 @@ class Solution:
         i, j = min(max(q, -self.Q), self.Q) + self.Q, self.node(a)
         return bool(self.bid[i, j]), bool(self.ask[i, j])
 
+    def depth(self, a: float, q: int) -> tuple[int, int]:
+        i, j = min(max(q, -self.Q), self.Q) + self.Q, self.node(a)
+        out = []
+        for post, back in ((self.bid, self.bid_back), (self.ask, self.ask_back)):
+            out.append(0 if not post[i, j] else 2 if back is not None and back[i, j] else 1)
+        return out[0], out[1]
 
-def solve(m: Model, T: float, policy: tuple[np.ndarray, np.ndarray] | None = None) -> Solution:
+
+def solve(m: Model, T: float, policy: tuple[np.ndarray, ...] | None = None) -> Solution:
     a = m.alpha
     da = a[1] - a[0]
     q = m.q[:, None]
     steps = max(1, math.ceil(T * (2 * m.lam + m.zeta) / 0.1))
     dt = T / steps
     s = m.eps / da
+    s2 = (m.eps if m.eps2 is None else m.eps2) / da
     ab = _implicit(a, m.zeta, m.eta, dt)
     run = a * q - m.phi * q**2
     h = -(m.spread / 2 * np.abs(q) + m.varphi * q**2) * np.ones_like(a)
-    edge = m.spread / 2 - m.impact
-    bid = ask = np.zeros(h.shape, dtype=bool)
+    small = m.lam - m.lam2
+    sell = np.ones(h.shape, dtype=bool)
+    buy = sell.copy()
+    sell[0], buy[-1] = False, False
+    off = np.zeros(h.shape, dtype=bool)
+    bid = ask = bid_back = ask_back = off
     for _ in range(steps):
         up, dn = _shift(h, s), _shift(h, -s)
-        ga = np.full(h.shape, -np.inf)
-        gb = np.full(h.shape, -np.inf)
-        ga[1:] = edge + up[:-1] - up[1:]
-        gb[:-1] = edge + dn[1:] - dn[:-1]
+        ta, tb = _gains(up, dn, m.spread / 2 - m.impact)
+        ta, tb = small * ta, small * tb
+        jumps = small * (up + dn - 2 * h)
+        ka = kb = np.zeros(h.shape)
+        if m.lam2:
+            up2, dn2 = _shift(h, s2), _shift(h, -s2)
+            sa, sb = _gains(up2, dn2, m.spread / 2 - m.impact2)
+            ta, tb = ta + m.lam2 * sa, tb + m.lam2 * sb
+            ka, kb = (m.lam2 * (g + m.tick) for g in (sa, sb))
+            jumps += m.lam2 * (up2 + dn2 - 2 * h)
         if policy is None:
-            bid, ask = gb > 0, ga > 0
+            ask, ask_back = _choose(ta, ka, sell)
+            bid, bid_back = _choose(tb, kb, buy)
         else:
-            bid, ask = policy[0] & np.isfinite(gb), policy[1] & np.isfinite(ga)
-        jumps = m.lam * (up + np.where(ask, ga, 0.0) + dn + np.where(bid, gb, 0.0) - 2 * h)
+            bid, ask = policy[0] & buy, policy[1] & sell
+            if len(policy) == 4:
+                bid_back, ask_back = policy[2] & bid, policy[3] & ask
+        jumps += np.where(ask_back, ka, np.where(ask, ta, 0.0))
+        jumps += np.where(bid_back, kb, np.where(bid, tb, 0.0))
         h = solve_banded((1, 1), ab, (h + dt * (run + jumps)).T).T
-    return Solution(a, h, bid, ask)
+    return Solution(a, h, bid, ask, bid_back, ask_back)
+
+
+def _gains(up: np.ndarray, dn: np.ndarray, edge: float) -> tuple[np.ndarray, np.ndarray]:
+    ga, gb = np.zeros(up.shape), np.zeros(dn.shape)
+    ga[1:] = edge + up[:-1] - up[1:]
+    gb[:-1] = edge + dn[1:] - dn[:-1]
+    return ga, gb
+
+
+def _choose(touch: np.ndarray, back: np.ndarray, ok: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    post = ok & (np.maximum(touch, back) > 0)
+    return post, post & (back > touch)
 
 
 def _implicit(a: np.ndarray, zeta: float, eta: float, dt: float) -> np.ndarray:
@@ -125,6 +165,10 @@ def simulate(
     live = np.ones(n_paths, dtype=bool)
     z = m.zeta
     da = sol.alpha[1] - sol.alpha[0]
+    eps2 = m.eps if m.eps2 is None else m.eps2
+    none = np.zeros(sol.bid.shape, dtype=bool)
+    bid_back = none if sol.bid_back is None else sol.bid_back
+    ask_back = none if sol.ask_back is None else sol.ask_back
     while live.any():
         k = np.flatnonzero(live)
         tau = np.minimum(rng.exponential(1 / (2 * m.lam), len(k)), T - t[k])
@@ -137,13 +181,17 @@ def simulate(
         live[k[~hit]] = False
         k = k[hit]
         lifted = rng.random(len(k)) < 0.5
+        sweep = rng.random(len(k)) < m.lam2 / m.lam if m.lam2 else np.zeros(len(k), dtype=bool)
         j = np.clip(np.rint((a[k] - sol.alpha[0]) / da), 0, 2 * m.n).astype(np.int64)
         i = q[k] + m.Q
         fill = np.where(lifted, sol.ask[i, j], sol.bid[i, j])
+        deep = np.where(lifted, ask_back[i, j], bid_back[i, j])
+        fill &= sweep | ~deep
         side = np.where(lifted, -1, 1)
         q[k] += np.where(fill, side, 0)
-        out[k] += fill * m.spread / 2 - side * q[k] * m.impact
-        a[k] += np.where(lifted, m.eps, -m.eps)
+        out[k] += fill * (m.spread / 2 + deep * m.tick)
+        out[k] -= side * q[k] * np.where(sweep, m.impact2, m.impact)
+        a[k] -= side * np.where(sweep, eps2, m.eps)
     return out - m.spread / 2 * np.abs(q) - m.varphi * q**2
 
 
