@@ -383,6 +383,7 @@ def fit(
     step: int = 1,
     memory: float = 0,
     aux: Aux | None = None,
+    moves: int | None = None,
 ) -> Microprice:
     if memory and aux is not None:
         raise ValueError("pass memory or aux, not both")
@@ -400,7 +401,7 @@ def fit(
         size,
     )
     g, G1 = np.full(size, np.nan), np.full(size, np.nan)
-    g[c.states] = c.gstar()
+    g[c.states] = c.gstar() if moves is None else c.series(moves - 1)
     G1[c.states] = c.G1
     counts = np.bincount(cur, minlength=size)
     return Microprice(g.reshape(shape), G1.reshape(shape), counts.reshape(shape))
