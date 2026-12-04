@@ -314,6 +314,32 @@ class Renewal:
         out[self.states] = np.where(self.exits > 0, self.path(h)[-1], np.nan)
         return out.reshape(self.shape)
 
+    def forecast(self, h: float, top: Tops, at, aux: Aux | None = None) -> np.ndarray:
+        m = self.path(h)
+        steps = len(m) - 1
+        n_spread, n_imb = self.shape[:2]
+        x, valid, _, _ = _states(top, n_imb, n_spread, aux)
+        i = top.index(at)
+        size = math.prod(self.shape)
+        pos = np.full(size, -1)
+        pos[self.states] = np.arange(len(self.states))
+        p = np.where(valid[i], pos[np.clip(x[i], 0, size - 1)], -1)
+        age = np.asarray(at, dtype=float) - top.t[_entered(top, x)[i]]
+        a = np.minimum(np.rint(age / self.dt).astype(np.int64), len(self.jumps) - 1 - steps)
+        S = self.survival
+        out = np.full(len(p), np.nan)
+        lag = np.arange(steps + 1)
+        for s in np.unique(p[p >= 0]):
+            if self.exits[s] == 0:
+                continue
+            q = np.flatnonzero(p == s)
+            u, inv = np.unique(a[q], return_inverse=True)
+            rows = u[:, None] + lag
+            num = self.gain[rows, s].sum(axis=1)
+            num += np.einsum("ulj,lj->u", self.jumps[rows, s], m[::-1])
+            den = S[u, s]
+            out[q] = np.where(den > 0, num / np.where(den > 0, den, 1), np.nan)[inv]
+        return out
 
 
 def _entered(top: Tops, x: np.ndarray) -> np.ndarray:
