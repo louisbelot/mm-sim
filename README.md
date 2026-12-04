@@ -1170,16 +1170,53 @@ The other idea was to give GLFT the forecast as a drift instead of shifting the
 price: `DriftGLFT` precomputes the GLFT quote table for 121 drifts between -6
 and 6 ticks a minute (`glft.drift_table`) and interpolates at the current
 forecast divided by the horizon. It loses to the price shift at every kappa
-tried, by 7.8 ticks at 1x. It is not that the drift is too weak: in the GLFT
-closed-form approximation a drift mu moves both quotes by mu c / (gamma
-sigma^2), which with these parameters is about 1.6 times the price shift at
-zero inventory. The difference is the -k mu q term, which makes the bot
-content to hold inventory in the direction of the forecast. My reading is that
-it stays long through a buying burst, the forecast decays within seconds, and
-it is left with the position the price shift would have sold into the burst;
-it also fills more (193 against 188). I have not split the drift rows by
-attribution to confirm that. `examples/fill_kappa.py` runs
-the pilots and 12,000 sessions in about 30 minutes on 16 cores.
+tried, by 7.8 ticks at 1x. `examples/fill_kappa.py` runs the pilots and 12,000
+sessions in about 30 minutes on 16 cores.
+
+### Where the drift GLFT loses
+
+`examples/drift_attribution.py` splits 600 sessions per bot with the
+attribution module (markouts at 0.5 minutes) and samples the position and the
+forecast once a second. The drift bot loses 10.2 ticks to the price shift at 1x
+(-42.2 against -32.0, se 2.8), and all of it is in the inventory term: spread
+170.5 against 170.7, adverse -129.0 against -128.5, inventory -83.7 against
+-74.4.
+
+![P&L by source and mean position by forecast](docs/drift_attribution.png)
+
+I had guessed that the drift bot stays long through a buying burst. It does
+not. Every bot holds inventory against the forecast, because the flow that
+moves the price is the flow that fills it: during a buying burst buyers lift
+its ask and it goes short. Without a lean the position falls 4.0 shares per
+tick of forecast, the price shift cuts that to 2.6 and the drift bot to 2.7,
+and the drift bot holds a bit more inventory overall (mean |q| 1.02 against
+0.93). Splitting the once-a-second carry by sign, the drift bot earns 4.6
+ticks more on the positions that lean with the forecast and loses 18.3 more on
+the ones that lean against it.
+
+The quote table says why. For a one-tick forecast the exact drift table moves
+the centre of the quotes by 0.99 ticks at zero inventory, the same as the
+price shift (the closed-form approximation's 1.6 times does not hold this far
+from small drift). But at -4 shares, the usual state during a buying burst, it
+moves the centre by only 0.48 ticks and at -2 by 0.66. The bot is short into a
+rising price and the drift version reprices its bid by half the forecast, so it
+buys back later and higher. The price shift moves every row by the full
+forecast.
+
+The other suspect was persistence: a constant drift mu = shift / horizon lasts
+forever, while the buy-sell excess of the Hawkes flow decays at
+beta - (alpha_own - alpha_cross), 3 per minute here (the fit says 2.89).
+`glft.decay_table` solves the GLFT equation along the decaying path
+mu(s) = mu0 exp(-rho s) instead: the backward equation dv/ds = M(mu(s)) v is
+stepped with exact exponentials of the symmetric tridiagonal matrix
+(eigendecomposition, all drifts in one batch) from where the drift has fallen
+to 1e-4 of its start back to now, and the test checks it against `solve_ivp`
+on the same path. mu0 is set so the expected move over the horizon matches the
+lean, mu0 = shift rho / (1 - exp(-rho H)). It does not help: -40.9 at 1x and
+-43.3 at 2x, within a standard error of the constant drift. Its table has the
+same shape, 0.84 ticks at zero inventory and 0.47 at -4. Inventory-dependent
+repricing, not the life of the drift, is what costs money here. The study runs
+3,600 sessions in under ten minutes on 16 cores.
 
 ## P&L attribution
 
@@ -2154,6 +2191,53 @@ to 1.75 times too small drop to 0.78 to 0.94. It helps R^2 on INTC and QQQ
 and costs CSCO and CMCSA at 10 s (0.044 to 0.027, 0.039 to 0.011).
 `examples/micro_state.py` prints every state and both estimators for six
 symbols in about four minutes.
+
+### The chain in clock time
+
+My first reading of that failure was that the event-time chain cannot see the
+intensity decay between book updates. That reading is wrong, and the way to
+check it is to put the decay into the chain. `micro.clocked` merges every book
+update with a 50 ms grid (400,000 to 1,000,000 samples per half day), `Tops.at`
+reads the quote in force at each instant, and the states are computed at those
+instants, so a hot flow state cools through warm to neutral as clock time
+passes with no book event at all. Self-transitions do not change g* (a test
+checks that the plain chain on clock samples equals the event chain), so the
+only thing the grid adds is the decay transitions.
+
+The same samples give a continuous-time chain. `micro.generator` estimates the
+generator by Albert's (1962) maximum likelihood: the rate from state i to j is
+the number of i-to-j jumps over the total time spent in i, with mid moves kept
+as separate jumps that carry their size. The mean mid change over a clock
+horizon h is then the integral of exp(As) v from 0 to h, with v the drift rate
+per state, read off one matrix exponential of the generator bordered by v. That
+gives the chain a 10 s forecast in its own units instead of borrowing g*. The
+tests fit a simulated two-state chain (flip rate 2, up-move rate 3 in the high
+state) and check the rates within 4% and the mean against the closed form
+u (1 - e^(-2ah)) / 2a from 0.6 seconds to 5 minutes; at long horizons it meets
+the event chain's g* to 1e-3, as it should, because the Cesaro limit and the
+fundamental-matrix g* are the same number.
+
+![event chain, clock chain and direct by flow state; 10 s forecasts](docs/micro_clock.png)
+
+The clock chain changes nothing. The 1 s flow chain's five-move slope moves by
+at most 0.01 on every symbol (CSCO 0.60 to 0.60, MSFT 0.44 to 0.45, AAPL 0.16
+to 0.17), and on CSCO the balanced hot-buy state goes from +0.608 to +0.595
+against a realized -0.08. Splitting the error shows where it lives. On the
+morning fit, the direct mean of the first move regressed on the chain's G1 has
+slope 0.68 to 0.91 for the flow state, close to the plain state's 0.73 to 1.27,
+while the direct mean over five moves on the chain's g* drops to 0.18 to 0.67.
+The one-move expectation is about right; the error is in how the chain chains
+moves together. A flow state after a move looks like a fresh hot state to the
+Markov chain, which adds another expected move, while in the data the second
+move from a burst is weaker than the first. That is path dependence the state
+does not carry, and sampling the same state more often in time cannot fix it.
+
+The generator's 10 s forecast is the better use of the chain. On the flow
+state it raises the 10 s R^2 from -0.057 to -0.020 on CSCO and from -0.054 to
+0.000 on CMCSA, and the clock + flow state goes to -0.005 and -0.006, but none
+of it beats the plain chain (0.044 and 0.039) or the linear fit. On MSFT, AAPL
+and QQQ the generator and the event chain are within 0.007. `examples/micro_clock.py`
+runs six symbols in about nine minutes on six workers.
 
 ## Order-flow imbalance
 
