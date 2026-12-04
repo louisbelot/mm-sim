@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from mmsim.micro import Tops, direct, fit, last_move, run
+from mmsim.micro import Tops, direct, fit, generator, last_move, renewal, run
 
 FLIP, UP = 2.0, 3.0
 RATE = FLIP + UP
@@ -36,9 +36,33 @@ def two_state(n, seed=0, draw=None):
     return Tops(a[:, 0], b, b + 1, a[:, 2].astype(np.int64), a[:, 3].astype(np.int64))
 
 
+def gamma_truth(h, shape, n=200_000, seed=1):
+    rng = np.random.default_rng(seed)
+    t, x = np.zeros(n), np.zeros(n)
+    high = np.ones(n, dtype=bool)
+    live = np.ones(n, dtype=bool)
+    while live.any():
+        t += rng.gamma(shape, 1 / (shape * RATE), n)
+        live &= t <= h
+        flip = rng.random(n) < FLIP / RATE
+        x += np.where(live & ~flip, np.where(high, 1.0, -1.0), 0.0)
+        high ^= live & flip
+    return x.mean()
+
+
+def exact(h):
+    return UP * (1 - np.exp(-2 * FLIP * h)) / (2 * FLIP)
+
+
 @pytest.fixture(scope="module")
 def expo():
     return two_state(40_000)
+
+
+@pytest.fixture(scope="module")
+def lumpy():
+    rng = np.random.default_rng(5)
+    return two_state(40_000, seed=4, draw=lambda: rng.gamma(4.0, 1 / (4.0 * RATE)))
 
 
 def test_run_counts_same_direction_moves():
@@ -57,6 +81,34 @@ def test_run_state_fit_is_antisymmetric(expo):
     ok = np.isfinite(g)
     assert ok.sum() >= 4
     assert np.allclose(g[ok], -g[:, ::-1, ::-1][ok])
+
+
+def test_survival_starts_at_one_and_falls(expo):
+    S = renewal(expo, 0.01, 1.0).survival
+    assert np.allclose(S[0], 1)
+    assert np.all(np.diff(S, axis=0) <= 1e-12)
+    assert np.all(S >= -1e-12)
+
+
+@pytest.mark.parametrize("h", [0.2, 1.0])
+def test_exponential_holds_match_the_closed_form(expo, h):
+    m = renewal(expo, 0.002, 1.5).mean(h)
+    assert m[0, 8] == pytest.approx(exact(h), rel=0.06)
+    assert m[0, 2] == pytest.approx(-m[0, 8])
+
+
+@pytest.mark.parametrize("h", [0.1, 0.5])
+def test_gamma_holds_match_simulation(lumpy, h):
+    truth = gamma_truth(h, 4.0)
+    got = renewal(lumpy, 0.002, 1.0).mean(h)[0, 8]
+    ctmc = generator(lumpy).mean(h)[0, 8]
+    assert got == pytest.approx(truth, abs=0.02 + 0.05 * truth)
+    assert abs(ctmc - truth) > 4 * abs(got - truth)
+
+
+def test_horizon_must_fit_the_span(expo):
+    with pytest.raises(ValueError):
+        renewal(expo, 0.01, 0.5).path(0.6)
 
 
 def test_one_move_chain_is_the_first_step(expo):
