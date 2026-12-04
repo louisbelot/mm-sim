@@ -58,6 +58,10 @@ def signal(symbol, half):
 def touch(args):
     symbol, start = args
     sim = run(symbol, AlphaTouch(flat(1.0), None, 0.0, size=LOT), start)
+    return row(sim), tape(symbol, sim)
+
+
+def tape(symbol, sim):
     top, fills = load(symbol), sim.contexts[0].account.fills
     t = np.array([f.t for f in fills])
     j = top.index(t)
@@ -65,11 +69,19 @@ def touch(args):
     after = top.index(t + DELTA)
     sign = np.array([1.0 if f.side == Side.SELL else -1.0 for f in fills])
     w = np.array([f.qty / LOT for f in fills])
-    return row(sim), (before, after, sign, w)
+    return before, after, sign, w
 
 
 def calibrate(symbol, half, tapes):
     micro, c, zeta, a, spread = signal(symbol, half)
+    lam, impact, eps = fills(symbol, micro, c, zeta, tapes)
+    width = 1.5 * float(np.abs(a).max())
+    eta = implied_eta(float(a.var()), zeta, eps, lam)
+    m = Model(lam, zeta, eta, eps, width, spread, impact, PHI, 0.0, Q, N)
+    return m, c, micro
+
+
+def fills(symbol, micro, c, zeta, tapes):
     top = load(symbol)
     before, after, sign, w = (np.concatenate([x[k] for x in tapes]) for k in range(4))
     g0, g1 = (micro.adjust(top.spread[i], top.bq[i], top.aq[i]) for i in (before, after))
@@ -78,10 +90,7 @@ def calibrate(symbol, half, tapes):
     a0, a1 = (sign * zeta * c * g for g in (g0, g1))
     impact, eps = fill_fit(y[ok], a0[ok], a1[ok], w[ok], DELTA, zeta)
     lam = w.sum() / (2 * SESSION * len(tapes))
-    width = 1.5 * float(np.abs(a).max())
-    eta = implied_eta(float(a.var()), zeta, eps, lam)
-    m = Model(lam, zeta, eta, eps, width, spread, impact, PHI, 0.0, Q, N)
-    return m, c, micro
+    return lam, impact, eps
 
 
 def policies(m):
