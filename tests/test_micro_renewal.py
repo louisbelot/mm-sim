@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from mmsim.micro import Tops, fit, last_move, run
+from mmsim.micro import Tops, direct, fit, last_move, run
 
 FLIP, UP = 2.0, 3.0
 RATE = FLIP + UP
@@ -57,3 +57,28 @@ def test_run_state_fit_is_antisymmetric(expo):
     ok = np.isfinite(g)
     assert ok.sum() >= 4
     assert np.allclose(g[ok], -g[:, ::-1, ::-1][ok])
+
+
+def test_one_move_chain_is_the_first_step(expo):
+    m = fit(expo, moves=1)
+    ok = np.isfinite(m.g)
+    assert np.allclose(m.g[ok], m.G1[ok])
+
+
+def test_many_move_chain_meets_gstar(expo):
+    a, b = fit(expo, moves=300).g, fit(expo).g
+    ok = np.isfinite(b)
+    assert np.allclose(a[ok], b[ok], atol=1e-6)
+
+
+def test_five_move_chain_matches_the_direct_average(expo):
+    a, b = fit(expo, moves=5).g[0, 8], direct(expo, moves=5).g[0, 8]
+    assert a == pytest.approx(b, rel=0.05)
+
+
+def test_five_move_chain_matches_direct_with_a_run_state():
+    top = two_state(100_000, seed=7)
+    aux = run(top, 3)
+    a = fit(top, aux=aux, moves=5).g[0, 8, 4:]
+    b = direct(top, moves=5, aux=aux).g[0, 8, 4:]
+    assert np.allclose(a, b, atol=0.05)
