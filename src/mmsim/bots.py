@@ -334,17 +334,30 @@ class GLFT(Quoter):
 
 
 class DriftGLFT(GLFT):
-    def __init__(self, model: glft.Model, lean: FlowLean, mus: np.ndarray, **kw) -> None:
+    def __init__(
+        self,
+        model: glft.Model,
+        lean: FlowLean,
+        mus: np.ndarray,
+        rho: float | None = None,
+        **kw,
+    ) -> None:
         super().__init__(model, signal=lean, **kw)
         self.lean = lean
         self.mus = np.asarray(mus, dtype=float)
-        self.table = glft.drift_table(model, self.mus)
+        self.rho = rho
+        if rho is None:
+            self.table = glft.drift_table(model, self.mus)
+            self.scale = 1 / lean.horizon
+        else:
+            self.table = glft.decay_table(model, self.mus, rho)
+            self.scale = rho / -math.expm1(-rho * lean.horizon)
 
     def fair(self, ctx: Context) -> float | None:
         return ctx.mid
 
     def drift(self, t: float) -> float:
-        return self.lean.shift(t) / self.lean.horizon
+        return self.lean.shift(t) * self.scale
 
     def rows(self, ctx: Context) -> tuple[np.ndarray, np.ndarray]:
         mu = min(max(self.drift(ctx.t), self.mus[0]), self.mus[-1])
