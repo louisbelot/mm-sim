@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import NamedTuple
 
 import numpy as np
+from scipy.linalg import expm
 
 from .book import Book, Side
 from .hawkes import Hawkes
@@ -217,6 +218,69 @@ def lookup(g: np.ndarray, spread, bq, aq, aux=None) -> np.ndarray:
     if g.ndim == 2:
         return np.where(ok, g[i, b], np.nan)
     return np.where(ok, g[i, b, np.asarray(aux)], np.nan)
+
+
+def clocked(top: Tops, dt: float, start: float, end: float) -> np.ndarray:
+    t = np.arange(start, end, dt)
+    return np.union1d(top.t[top.span(start, end)], t[t >= top.t[0]])
+
+
+@dataclass(frozen=True)
+class Generator:
+    states: np.ndarray
+    shape: tuple[int, ...]
+    rates: np.ndarray
+    moves: np.ndarray
+    sizes: np.ndarray
+    hold: np.ndarray
+
+    @property
+    def exit(self) -> np.ndarray:
+        return self.rates.sum(axis=1) + self.moves.sum(axis=1)
+
+    @property
+    def A(self) -> np.ndarray:
+        return self.rates + self.moves - np.diag(self.exit)
+
+    @property
+    def drift(self) -> np.ndarray:
+        return self.sizes @ K
+
+    def mean(self, h: float) -> np.ndarray:
+        n = len(self.states)
+        Z = np.zeros((n + 1, n + 1))
+        Z[:n, :n] = self.A
+        Z[:n, n] = self.drift
+        out = np.full(math.prod(self.shape), np.nan)
+        out[self.states] = expm(Z * h)[:n, n]
+        return out.reshape(self.shape)
+
+    def forecast(self, h: float, spread, bq, aq, aux=None) -> np.ndarray:
+        return lookup(self.mean(h), spread, bq, aq, aux)
+
+
+def generator(top: Tops, n_imb: int = 11, n_spread: int = 2, aux: Aux | None = None) -> Generator:
+    x, valid, shape, mirror = _states(top, n_imb, n_spread, aux)
+    size = math.prod(shape)
+    dm = np.diff(top.bid + top.ask)
+    ok = valid[:-1] & valid[1:] & (np.abs(dm) <= 2)
+    cur, nxt, dm, w = x[:-1][ok], x[1:][ok], dm[ok], np.diff(top.t)[ok]
+    cur, nxt = np.concatenate([cur, mirror[cur]]), np.concatenate([nxt, mirror[nxt]])
+    dm, w = np.concatenate([dm, -dm]), np.concatenate([w, w])
+    hold = np.bincount(cur, w, size)
+    states = np.flatnonzero(hold > 0)
+    pos = np.full(size, -1)
+    pos[states] = np.arange(len(states))
+    keep = ((dm != 0) | (cur != nxt)) & (pos[nxt] >= 0)
+    c, n, d = pos[cur[keep]], pos[nxt[keep]], dm[keep]
+    move = d != 0
+    k = len(states)
+    rates, moves, sizes = np.zeros((k, k)), np.zeros((k, k)), np.zeros((k, len(K)))
+    np.add.at(rates, (c[~move], n[~move]), 1.0)
+    np.add.at(moves, (c[move], n[move]), 1.0)
+    np.add.at(sizes, (c[move], np.searchsorted(K, d[move] / 2)), 1.0)
+    h = hold[states][:, None]
+    return Generator(states, shape, rates / h, moves / h, sizes / h, hold[states] / 2)
 
 
 def _since(top: Tops) -> tuple[np.ndarray, np.ndarray]:
