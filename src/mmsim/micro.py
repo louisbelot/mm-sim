@@ -52,6 +52,10 @@ class Tops(NamedTuple):
         sl = self.span(start, end)
         return Tops(*(a[sl] for a in self))
 
+    def at(self, t) -> Tops:
+        i = self.index(t)
+        return Tops(np.asarray(t, dtype=float), self.bid[i], self.ask[i], self.bq[i], self.aq[i])
+
 
 class Aux(NamedTuple):
     x: np.ndarray
@@ -185,13 +189,7 @@ class Microprice:
         return self.g.ndim == 3
 
     def adjust(self, spread, bq, aq, aux=None) -> np.ndarray:
-        s = np.asarray(spread)
-        b = bucket(np.asarray(bq) / (np.asarray(bq) + np.asarray(aq)), self.n_imb)
-        ok = (s >= 1) & (s <= self.n_spread)
-        i = np.clip(s - 1, 0, self.n_spread - 1)
-        if not self.memory:
-            return np.where(ok, self.g[i, b], np.nan)
-        return np.where(ok, self.g[i, b, np.asarray(aux)], np.nan)
+        return lookup(self.g, spread, bq, aq, aux)
 
     def price(self, bid, ask, bq, aq) -> np.ndarray:
         return (np.asarray(bid) + np.asarray(ask)) / 2 + self.adjust(
@@ -208,6 +206,17 @@ class Microprice:
         return 0.0 if np.isnan(g) else g
 
     def observe(self, p: Print) -> None: ...
+
+
+def lookup(g: np.ndarray, spread, bq, aq, aux=None) -> np.ndarray:
+    s = np.asarray(spread)
+    n_spread, n_imb = g.shape[:2]
+    b = bucket(np.asarray(bq) / (np.asarray(bq) + np.asarray(aq)), n_imb)
+    ok = (s >= 1) & (s <= n_spread)
+    i = np.clip(s - 1, 0, n_spread - 1)
+    if g.ndim == 2:
+        return np.where(ok, g[i, b], np.nan)
+    return np.where(ok, g[i, b, np.asarray(aux)], np.nan)
 
 
 def _since(top: Tops) -> tuple[np.ndarray, np.ndarray]:
