@@ -3,8 +3,20 @@ from concurrent.futures import ProcessPoolExecutor
 
 import matplotlib.pyplot as plt
 import numpy as np
-from microprice import COLORS, HALVES, INK, MUTED, OPEN, ROOT, SECOND, SURFACE, after, grid, load
-from microprice import style as styled
+from microprice import (
+    COLORS,
+    HALVES,
+    INK,
+    MUTED,
+    OPEN,
+    ROOT,
+    SECOND,
+    SURFACE,
+    after,
+    grid,
+    load,
+    style,
+)
 
 from mmsim import hawkes
 from mmsim.itch import read
@@ -143,8 +155,8 @@ def study(symbol: str):
 
 def chart(out, path):
     fig, (a, b) = plt.subplots(1, 2, figsize=(11.5, 5.2), facecolor=SURFACE)
-    styled(a)
-    styled(b)
+    style(a)
+    style(b)
     shown = [("flow 1 s", m) for m in MODELS] + [("clock + flow", m) for m in MODELS[:2]]
     tones = (MUTED, COLORS[0], "#b9b8b3", "#c4aee8", COLORS[3])
     pos = np.arange(len(out))
