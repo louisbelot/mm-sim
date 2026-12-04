@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import NamedTuple
 
 import numpy as np
-from scipy.linalg import expm
+from scipy.linalg import expm, lu_factor, lu_solve
 
 from .book import Book, Side
 from .hawkes import Hawkes
@@ -282,6 +282,76 @@ def generator(top: Tops, n_imb: int = 11, n_spread: int = 2, aux: Aux | None = N
     h = hold[states][:, None]
     return Generator(states, shape, rates / h, moves / h, sizes / h, hold[states] / 2)
 
+
+@dataclass(frozen=True)
+class Renewal:
+    states: np.ndarray
+    shape: tuple[int, ...]
+    dt: float
+    jumps: np.ndarray
+    gain: np.ndarray
+    exits: np.ndarray
+
+    @property
+    def survival(self) -> np.ndarray:
+        p = self.jumps.sum(axis=2)
+        return 1 - np.vstack([np.zeros(p.shape[1]), np.cumsum(p, axis=0)])
+
+    def path(self, h: float) -> np.ndarray:
+        steps = int(round(h / self.dt))
+        if steps >= len(self.jumps):
+            raise ValueError("horizon past the fitted span")
+        A = self.jumps
+        lu = lu_factor(np.eye(len(self.states)) - A[0])
+        a = np.cumsum(self.gain[: steps + 1], axis=0)
+        m = np.zeros((steps + 1, len(self.states)))
+        for s in range(steps + 1):
+            m[s] = lu_solve(lu, a[s] + np.einsum("lij,lj->i", A[1 : s + 1], m[:s][::-1]))
+        return m
+
+    def mean(self, h: float) -> np.ndarray:
+        out = np.full(math.prod(self.shape), np.nan)
+        out[self.states] = np.where(self.exits > 0, self.path(h)[-1], np.nan)
+        return out.reshape(self.shape)
+
+
+
+def _entered(top: Tops, x: np.ndarray) -> np.ndarray:
+    seen = np.r_[True, (x[1:] != x[:-1]) | (np.diff(top.bid + top.ask) != 0)]
+    return np.maximum.accumulate(np.where(seen, np.arange(len(x)), 0))
+
+
+def renewal(
+    top: Tops,
+    dt: float,
+    span: float,
+    n_imb: int = 11,
+    n_spread: int = 2,
+    aux: Aux | None = None,
+) -> Renewal:
+    x, valid, shape, mirror = _states(top, n_imb, n_spread, aux)
+    size = math.prod(shape)
+    edge = np.flatnonzero(_entered(top, x) == np.arange(len(x)))[1:]
+    cur, nxt = x[edge[:-1]], x[edge[1:]]
+    d = (top.bid + top.ask)[edge[1:]] - (top.bid + top.ask)[edge[1:] - 1]
+    tau = np.diff(top.t[edge])
+    ok = valid[edge[:-1]] & valid[edge[1:]] & (np.abs(d) <= 2)
+    cur, nxt, d, tau = cur[ok], nxt[ok], d[ok], tau[ok]
+    cur, nxt = np.concatenate([cur, mirror[cur]]), np.concatenate([nxt, mirror[nxt]])
+    d, tau = np.concatenate([d, -d]) / 2, np.concatenate([tau, tau])
+    states = np.unique(np.concatenate([cur, nxt]))
+    pos = np.full(size, -1)
+    pos[states] = np.arange(len(states))
+    c, n = pos[cur], pos[nxt]
+    k, bins = len(states), int(round(span / dt)) + 1
+    exits = np.bincount(c, minlength=k)
+    b = np.rint(tau / dt).astype(np.int64)
+    inside = b < bins
+    jumps, gain = np.zeros((bins, k, k)), np.zeros((bins, k))
+    np.add.at(jumps, (b[inside], c[inside], n[inside]), 1.0)
+    np.add.at(gain, (b[inside], c[inside]), d[inside])
+    norm = np.maximum(exits, 1)
+    return Renewal(states, shape, dt, jumps / norm[:, None], gain / norm, exits)
 
 
 def _since(top: Tops) -> tuple[np.ndarray, np.ndarray]:
