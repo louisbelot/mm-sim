@@ -3693,3 +3693,159 @@ Design notes:
 Next: path dependence in the microprice state (age or size of the current
 burst), the intraday clock in the agent calibration, and depth as a control
 for the alpha quoter.
+
+## 2026-12-04: run length and holding times in the microprice, depth as a control
+
+Built:
+
+- `micro.run(top, cap)`: the signed count of consecutive same-direction mid
+  moves, capped, as an aux state with its mirror flip. It changes only at a
+  mid move; cap 1 equals `last_move` with no ttl.
+- `micro.fit(moves=k)`: the chain's expected change after k mid moves
+  (G1 + B G1 + ... + B^(k-1) G1) instead of g*, so the chain can be compared
+  with `direct(moves=k)` on the same horizon.
+- `micro.Renewal` and `micro.renewal`: a semi-Markov microprice. Sojourns
+  start at every state change or mid move; the first (left-censored) and last
+  (right-censored) are dropped, and so are sojourns whose exit leaves the
+  valid spreads, as in the generator. The kernel is a tensor A[l, i, j] of
+  exit shares by holding bin, plus the mid change a[l, i] they carry, both
+  mirrored. `path(h)` solves the discrete Markov renewal equation
+  m(l) = sum_k (a_k + A_k m(l - k)) step by step with one LU of I - A_0 for
+  sub-step sojourns. `forecast(h, top, at, aux)` conditions on the age of the
+  current sojourn: the first exit comes from the kernel rows past that age,
+  divided by the survival S_i(age). Ages past the fitted span are clamped;
+  states never left, or ages no training sojourn reached, return nan.
+- `examples/micro_path.py`: plain, run (cap 3), 1 s flow and run + flow
+  states; event chain g*, five-move chain and direct averages; propagation
+  split; out-of-sample slopes after 1 and 5 moves; 10 s R^2; and clock
+  forecasts at 0.5, 2 and 10 s from the exponential generator, the renewal
+  chain from a fresh entry and the renewal chain at the observed age, for the
+  plain and run states. Six symbols, morning/afternoon cross-fit.
+
+Checks:
+
+- run: a hand-built ladder of mid moves gives the expected codes, cap 1
+  matches `last_move`, and the run-state fit is antisymmetric.
+- fit(moves=1) equals G1, fit(moves=300) equals g* to 1e-6, the five-move
+  chain matches the direct five-move average on a simulated Markov chain,
+  with and without a run state (within 0.05).
+- Renewal on the two-state chain with exponential holding: mean(h) against
+  u (1 - e^(-2ah)) / 2a within 6% at 0.2 and 1.0, antisymmetric, and the
+  forecast at age 0.4 equals the one at age 0 within 12% (memoryless).
+- Clockwork data, one tick up every second exactly: the 2.5 s forecast is 2
+  at age 0, 3 at age 0.8 and 2 at age 0.3; the 0.5 s forecast is 0 at age 0
+  and 1 at age 0.6. Exact, with dt 0.05.
+- Gamma(4) holding times against a 200,000-path simulation: 0.0876 vs 0.0860
+  at h = 0.1 (exponential generator 0.247) and 0.692 vs 0.695 at h = 0.5.
+- Survival starts at 1 and never rises; a horizon past the span raises.
+
+Results (`examples/micro_path.py`, about a minute on six workers):
+
+- Morning fit, direct average regressed on the chain (first move, five
+  moves). Plain: CSCO 1.04 / 1.44, INTC 1.16 / 1.81, CMCSA 1.27 / 1.79,
+  MSFT 0.73 / 0.96, AAPL 0.83 / 0.98, QQQ 0.79 / 0.91. Run: 0.64 / 0.50,
+  0.58 / 0.48, 0.80 / 0.60, 0.64 / 0.65, 0.89 / 0.94, 0.79 / 0.79.
+- CSCO one-tick spread, balanced book, three up moves in a row: run chain
+  +0.386, direct -0.135.
+- 10 s R^2, plain chain against run chain: CSCO 0.044 / -0.240, INTC
+  0.032 / -0.112, CMCSA 0.038 / -0.121; MSFT, AAPL, QQQ within 0.005.
+- Clock forecasts from the plain state, exponential / fresh renewal / aged
+  renewal at 0.5 s: CSCO -0.0050 / -0.0601 / 0.0137, INTC -0.0002 / -0.0080
+  / 0.0282, CMCSA 0.0230 / 0.0040 / 0.0331, MSFT 0.0000 / -0.0037 / 0.0189,
+  AAPL 0.0001 / 0.0001 / 0.0037, QQQ 0.0262 / 0.0297 / 0.0424. At 2 s the aged
+  renewal is ahead on five names (QQQ 0.0334 vs 0.0349); at 10 s all three
+  are within 0.003.
+- Test points with no renewal forecast: 0.5% (INTC) to 5.2% (AAPL).
+
+Design notes:
+
+- The first version compared the chain's g* with the direct five-move
+  average, as micro_clock did. With the run state g* keeps adding momentum
+  long after five moves, so that mixed a horizon mismatch into the
+  propagation error. `fit(moves=)` fixes the comparison; it changes the
+  numbers by under 0.01 here, so the overshoot is real.
+- I checked the run chain against the direct average on simulated Markov
+  data before believing the CSCO numbers (they agree, and that is now a
+  test). The run label is constant until the next move, but the book states
+  it passes through depend on how the queues refilled after the last move,
+  and the chain mixes those histories. The first move already goes wrong,
+  so this is not only propagation.
+- Fresh renewal is worse than exponential at 0.5 s because a query lands
+  inside a sojourn (the inspection paradox): from a fresh entry the kernel
+  puts weight on the burst of quick updates that follows a change, which has
+  usually already happened by the time anyone asks.
+- Holding times are rounded to the nearest bin, so a burst of updates inside
+  half a step is instantaneous (the A_0 solve) instead of being spread over
+  one step each, which would have delayed a 20-update burst by 20 dt.
+- The kernel tensor is bins x states x states. With dt 0.1 s, a 20 s span and
+  the 154-state run chain that is about 38 MB, which is why the renewal model
+  only runs on the plain and run states; the flow state changes between
+  events anyway and does not fit a semi-Markov chain.
+
+Depth as a control, built:
+
+- `alpha.Model(lam2, impact2, eps2, tick)`: of the lam market orders per side,
+  lam2 sweep to one tick back, with their own mid move and alpha kick. The HJB
+  compares no quote, the touch (filled by both kinds) and one tick back
+  (filled by sweeps only, edge s/2 + tick - impact2) on each side; with
+  lam2 = 0 it is the old solver term for term. `solve(policy=)` takes four
+  arrays to evaluate a fixed depth policy. `Solution.bid_back/ask_back` and
+  `Solution.depth(a, q)` (0 off, 1 touch, 2 back).
+- `alpha.simulate`: draws whether each market order sweeps (only when
+  lam2 > 0, so the old random streams are unchanged) and fills back quotes on
+  sweeps only.
+- `bots.AlphaDepth`: AlphaTouch that quotes `tick` behind the others' best
+  when the policy says 2.
+- `examples/alpha_quotes.py`: `tape` and `fills` split out of `touch` and
+  `calibrate` so the depth study can fit a second set of fills.
+- `examples/depth_quotes.py`: flat touch and flat back quoters on six
+  symbols, twelve sessions each; per-half fits with the touch averages split
+  into small orders and sweeps; micro rule, touch-only CJP and depth CJP
+  replayed with parameters from the other half.
+
+Checks:
+
+- Sweeps priced like ordinary orders with a useless back level reproduce the
+  touch-only value to 1e-12 and the same quotes.
+- Depth policy value against 80,000 Monte Carlo paths (2.644 vs 2.651, se
+  0.021 at n = 120 in the earlier probe; the test uses 3 se + 0.02).
+- The optimum dominates the same quotes forced to the touch everywhere and
+  strictly somewhere; mirror symmetry; the bid goes touch, back, off as alpha
+  falls or inventory rises, never back to the touch.
+- AlphaDepth quotes 98 (tick 1) and 97 (tick 2) against a best bid of 99 and
+  matches AlphaTouch when the solution has no back arrays.
+
+Results (`examples/depth_quotes.py`, 390 sessions, about 7 minutes):
+
+- Back quoter fills per half (six 30-minute sessions): CSCO 2 / 1, INTC 4 / 3,
+  CMCSA 2 / 0, MSFT 34 / 6, QQQ 11 / 2, AAPL 176 / 74. Under 10 fills the
+  half keeps the touch-only model, so the depth model equals CJP on CSCO,
+  INTC and CMCSA and on the MSFT and QQQ afternoon fits.
+- AAPL: touch impact 1.85 (am) against a half spread of 1.47, back impact
+  2.32. The depth model quotes only one tick back: 13.9 $/session on 627
+  shares, P&L 2.217 cents/share (se 2.498), markout +1.07; touch-only CJP never
+  quotes, the micro rule loses 553.8.
+- MSFT -0.9 -> -1.5, QQQ 4.0 -> 4.2 $/session. Paired depth minus micro rule
+  per session: CSCO -3.3 (2 se 10.3), INTC -10.5 (24.4), CMCSA -13.7 (27.0),
+  MSFT -10.0 (43.0), AAPL +567.7 (622.9), QQQ +11.2 (68.4).
+
+Design notes:
+
+- The first run crashed in `fill_fit` with zero weights: CMCSA's afternoon
+  had no back fills at all. That is the result, so the example now reports
+  the counts and falls back to the touch model below 10 fills, instead of
+  fitting three parameters to two fills.
+- Splitting the touch averages assumes the sweeps that fill a back quote also
+  filled the touch quote. Our touch order sits at the back of the touch queue,
+  so any order that reaches the second level went through it. The back fill
+  rate undercounts sweeps (the back order also waits in its own queue), which
+  makes lam2 a fill rate rather than an arrival rate. That is the number the
+  HJB needs.
+- The microprice rule's large-tick edge cannot come from back fills, so the
+  earlier explanation (its orders are already queued when the price comes to
+  them) was wrong for these names. It wins by not being at the touch on the
+  wrong side, the same as pulling.
+
+Next: a depth chain that remembers queue position after a pull (the touch
+model rejoins at the back), the intraday clock in the agent calibration, and
+the renewal forecast as a sub-second signal for the quoters.
