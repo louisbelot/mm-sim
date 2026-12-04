@@ -345,7 +345,6 @@ class DriftGLFT(GLFT):
         super().__init__(model, signal=lean, **kw)
         self.lean = lean
         self.mus = np.asarray(mus, dtype=float)
-        self.rho = rho
         if rho is None:
             self.table = glft.drift_table(model, self.mus)
             self.scale = 1 / lean.horizon
