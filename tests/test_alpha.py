@@ -109,6 +109,57 @@ def test_post_clips_alpha_and_inventory():
     assert sol.post(0.0, 99) == (False, bool(sol.ask[-1, BASE.n]))
 
 
+DEEP = replace(BASE, lam2=0.6, impact2=0.9, eps2=0.6)
+
+
+def test_harmless_sweeps_change_nothing():
+    m = replace(BASE, lam2=0.6, impact2=BASE.impact, tick=-50.0)
+    a, b = solve(BASE, 5.0), solve(m, 5.0)
+    assert np.allclose(a.h, b.h, atol=1e-12)
+    assert np.array_equal(a.bid, b.bid) and np.array_equal(a.ask, b.ask)
+    assert not b.bid_back.any() and not b.ask_back.any()
+
+
+def test_depth_policy_value_matches_monte_carlo():
+    m = replace(DEEP, n=120)
+    opt = solve(m, 5.0)
+    assert opt.bid_back.any()
+    pde = solve(m, 5.0, (opt.bid, opt.ask, opt.bid_back, opt.ask_back)).value(0.0, 0)
+    mc = simulate(m, opt, 5.0, n_paths=80_000)
+    assert abs(mc.mean() - pde) < 3 * mc.std() / math.sqrt(len(mc)) + 0.02
+
+
+def test_depth_beats_the_same_quotes_at_the_touch():
+    opt = solve(DEEP, 5.0)
+    touch = solve(DEEP, 5.0, (opt.bid, opt.ask))
+    assert np.all(opt.h >= touch.h - 1e-9)
+    assert (opt.h > touch.h + 1e-6).any()
+
+
+def test_depth_mirror_symmetry():
+    sol = solve(DEEP, 5.0)
+    assert np.allclose(sol.h, sol.h[::-1, ::-1])
+    assert np.array_equal(sol.bid_back, sol.ask_back[::-1, ::-1])
+
+
+def test_bid_steps_back_before_it_is_pulled():
+    sol = solve(DEEP, 5.0)
+    rank = np.where(sol.bid_back, 1, np.where(sol.bid, 2, 0))
+    assert np.all(np.diff(rank, axis=1) >= 0)
+    assert np.all(np.diff(rank, axis=0) <= 0)
+    assert (rank == 1).any()
+
+
+def test_depth_reads_the_codes():
+    sol = solve(DEEP, 5.0)
+    i, j = np.argwhere(sol.bid_back)[0]
+    q, a = i - DEEP.Q, sol.alpha[j]
+    assert sol.depth(a, q)[0] == 2
+    assert sol.depth(a, q)[1] == (2 if sol.ask_back[i, j] else int(sol.ask[i, j]))
+    assert sol.depth(-1e9, 99)[0] == 0
+    assert solve(BASE, 5.0).depth(0.0, 0) == tuple(int(x) for x in solve(BASE, 5.0).post(0.0, 0))
+
+
 def test_decay_recovers_exact_curve():
     h = np.array([0.1, 0.2, 0.5, 1, 2, 5, 10, 20]) / 60
     b = 1.3 * (1 - np.exp(-25.0 * h))
