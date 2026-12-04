@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, replace
-from functools import cached_property
+from functools import cached_property, lru_cache
 
 import numpy as np
 from scipy.linalg import eigvalsh_tridiagonal
@@ -75,6 +75,37 @@ class Model:
 def drift_table(model: Model, mus: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     rows = [replace(model, mu=float(m)).quotes(math.inf) for m in mus]
     return np.array([b for b, _ in rows]), np.array([a for _, a in rows])
+
+
+def along(model: Model, paths: np.ndarray, dt: float) -> np.ndarray:
+    paths = np.atleast_2d(np.asarray(paths, dtype=float))
+    M0 = replace(model, mu=0.0).matrix()
+    D = model.k * np.diag(model.q.astype(float))
+    v = np.array([replace(model, mu=float(m)).v(math.inf) for m in paths[:, -1]])
+    for m in paths.T[::-1]:
+        lam, U = np.linalg.eigh(M0 - m[:, None, None] * D)
+        w = np.einsum("mji,mj->mi", U, v) * np.exp(-dt * (lam - lam[:, :1]))
+        v = np.einsum("mij,mj->mi", U, w)
+        v /= v.max(axis=1, keepdims=True)
+    return v
+
+
+def decay_table(
+    model: Model, mus: np.ndarray, rho: float, dt: float = 0.01, tail: float = 1e-4
+) -> tuple[np.ndarray, np.ndarray]:
+    return _decay_table(model, tuple(np.asarray(mus, dtype=float)), rho, dt, tail)
+
+
+@lru_cache(maxsize=16)
+def _decay_table(
+    model: Model, mus: tuple[float, ...], rho: float, dt: float, tail: float
+) -> tuple[np.ndarray, np.ndarray]:
+    s = np.arange(0.0, math.log(1 / tail) / rho, dt)
+    v = along(model, np.outer(mus, np.exp(-rho * s)), dt)
+    rows = [model.rows(x) for x in v]
+    bids, asks = np.array([b for b, _ in rows]), np.array([a for _, a in rows])
+    bids.flags.writeable = asks.flags.writeable = False
+    return bids, asks
 
 
 def _expm_metzler(B: np.ndarray) -> np.ndarray:

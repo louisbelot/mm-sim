@@ -1,11 +1,12 @@
 import math
+from dataclasses import replace
 
 import numpy as np
 import pytest
 from scipy.integrate import solve_ivp
 from scipy.linalg import expm
 
-from mmsim.glft import Model
+from mmsim.glft import Model, along, decay_table, drift_table
 
 PAPER = Model(sigma=0.3, A=0.9, k=0.3, gamma=0.01, Q=30)
 BOOK = Model(sigma=1.0, A=2.1, k=3.6, gamma=1.0, Q=10)
@@ -193,3 +194,50 @@ def test_optimal_quotes_earn_the_value_function():
     for shift in (-0.3, 0.3):
         worse, _ = certainty_equivalent(m, T, shift, 20_000, seed=1)
         assert worse < ce - 5 * se
+
+
+DECAY = Model(sigma=1.0, A=2.1, k=3.6, gamma=0.3, Q=4)
+
+
+def test_constant_path_keeps_the_stationary_quotes():
+    v = along(DECAY, np.full(50, 0.7), 0.1)[0]
+    b, a = DECAY.rows(v)
+    want = replace(DECAY, mu=0.7).quotes(math.inf)
+    assert b == pytest.approx(want[0], nan_ok=True, abs=1e-9)
+    assert a == pytest.approx(want[1], nan_ok=True, abs=1e-9)
+
+
+def test_decay_table_matches_the_ode():
+    mu0, rho = 2.0, 3.0
+    bids, asks = decay_table(DECAY, np.array([mu0]), rho, dt=0.002)
+    S = math.log(1e4) / rho
+
+    def rhs(s, v):
+        return replace(DECAY, mu=mu0 * math.exp(-rho * s)).matrix() @ v
+
+    sol = solve_ivp(rhs, (S, 0.0), DECAY.v(math.inf), rtol=1e-10, atol=1e-12)
+    b, a = DECAY.rows(sol.y[:, -1])
+    assert bids[0] == pytest.approx(b, nan_ok=True, abs=2e-3)
+    assert asks[0] == pytest.approx(a, nan_ok=True, abs=2e-3)
+
+
+def test_fast_decay_forgets_the_drift():
+    bids, asks = decay_table(DECAY, np.array([3.0]), 500.0, dt=1e-4)
+    b0, a0 = DECAY.quotes(math.inf)
+    assert bids[0] == pytest.approx(b0, nan_ok=True, abs=1e-2)
+    assert asks[0] == pytest.approx(a0, nan_ok=True, abs=1e-2)
+
+
+def test_skew_shrinks_as_the_drift_fades():
+    mu = 1.0
+    skew = [
+        bids[0, DECAY.Q] - asks[0, DECAY.Q]
+        for bids, asks in (
+            drift_table(DECAY, np.array([mu])),
+            decay_table(DECAY, np.array([mu]), 0.05, dt=0.5),
+            decay_table(DECAY, np.array([mu]), 1.0),
+            decay_table(DECAY, np.array([mu]), 10.0),
+        )
+    ]
+    b0, a0 = DECAY.quotes(math.inf)
+    assert skew[0] < skew[1] < skew[2] < skew[3] < b0[DECAY.Q] - a0[DECAY.Q]
