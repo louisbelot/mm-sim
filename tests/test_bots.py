@@ -9,6 +9,7 @@ from mmsim.alpha import Solution
 from mmsim.book import Side
 from mmsim.bots import (
     GLFT,
+    AlphaDepth,
     AlphaTouch,
     AvellanedaStoikov,
     DriftGLFT,
@@ -239,6 +240,30 @@ def test_alpha_touch_counts_inventory_in_lots():
     ctx = sim.contexts[0]
     assert ctx.position == 2
     assert quotes(ctx) == [(Side.SELL, 102)]
+
+
+def deep():
+    sol = ladder()
+    back = np.zeros((3, 3), dtype=bool)
+    back[1, 1] = True
+    return Solution(sol.alpha, sol.h, sol.bid, sol.ask, back, np.zeros((3, 3), dtype=bool))
+
+
+@pytest.mark.parametrize("tick, want", [(1, 98), (2, 97)])
+def test_alpha_depth_steps_back_from_the_others_bid(tick, want):
+    sim = make([], AlphaDepth(deep(), tick=tick))
+    sim.run(1.0)
+    assert quotes(sim.contexts[0]) == [(Side.BUY, want), (Side.SELL, 102)]
+
+
+def test_alpha_depth_without_back_quotes_like_the_touch():
+    a, b = (
+        make([], AlphaDepth(ladder(), Lean(0.5), 2.0)),
+        make([], AlphaTouch(ladder(), Lean(0.5), 2.0)),
+    )
+    a.run(1.0)
+    b.run(1.0)
+    assert quotes(a.contexts[0]) == quotes(b.contexts[0])
 
 
 def widened(widen=None):

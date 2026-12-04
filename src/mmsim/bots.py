@@ -386,3 +386,28 @@ class AlphaTouch(Quoter):
         a = 0.0 if self.signal is None else self.scale * self.signal.lean(ctx)
         bid, ask = self.sol.post(a, round(ctx.position / self.size))
         return (ctx.bid if bid else None), (ctx.ask if ask else None)
+
+
+class AlphaDepth(AlphaTouch):
+    def __init__(
+        self,
+        sol: alpha.Solution,
+        signal: Signal | None = None,
+        scale: float = 1.0,
+        *,
+        size: int = 1,
+        keep: int = 0,
+        tick: int = 1,
+    ) -> None:
+        super().__init__(sol, signal, scale, size=size, keep=keep)
+        self.tick = tick
+
+    def targets(self, ctx: Context) -> tuple[int | None, int | None]:
+        if ctx.bid is None or ctx.ask is None:
+            return None, None
+        a = 0.0 if self.signal is None else self.scale * self.signal.lean(ctx)
+        bid, ask = self.sol.depth(a, round(ctx.position / self.size))
+        return (
+            ctx.bid - self.tick * (bid - 1) if bid else None,
+            ctx.ask + self.tick * (ask - 1) if ask else None,
+        )
