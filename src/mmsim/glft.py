@@ -58,7 +58,10 @@ class Model:
         return v / v.max()
 
     def quotes(self, tau: float) -> tuple[np.ndarray, np.ndarray]:
-        d = np.diff(np.log(self.v(tau))) / self.k
+        return self.rows(self.v(tau))
+
+    def rows(self, v: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        d = np.diff(np.log(v)) / self.k
         return np.append(self.base - d, np.nan), np.insert(self.base + d, 0, np.nan)
 
     def approx(self) -> tuple[np.ndarray, np.ndarray]:
