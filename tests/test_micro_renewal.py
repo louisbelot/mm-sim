@@ -97,6 +97,25 @@ def test_exponential_holds_match_the_closed_form(expo, h):
     assert m[0, 2] == pytest.approx(-m[0, 8])
 
 
+def test_exponential_holds_forget_their_age(expo):
+    r = renewal(expo, 0.002, 2.0)
+    hi = np.flatnonzero((expo.bq == 3) & (np.diff(expo.t, append=np.inf) > 0.5))[:50]
+    t0 = expo.t[hi]
+    fresh = r.forecast(0.5, expo, t0)
+    old = r.forecast(0.5, expo, t0 + 0.4)
+    assert np.allclose(fresh, exact(0.5), rtol=0.08)
+    assert np.allclose(old, fresh, rtol=0.12)
+
+
+def test_clockwork_moves_land_on_the_grid():
+    n = 40
+    top = ladder(np.arange(n, dtype=float), 2 * (200 + np.arange(n)), [3] * n, [1] * n)
+    r = renewal(top, 0.05, 6.0)
+    got = r.forecast(2.5, top, [5.0, 5.8, 5.3])
+    assert got.tolist() == [2.0, 3.0, 2.0]
+    assert r.forecast(0.5, top, [5.0, 5.6]).tolist() == [0.0, 1.0]
+
+
 @pytest.mark.parametrize("h", [0.1, 0.5])
 def test_gamma_holds_match_simulation(lumpy, h):
     truth = gamma_truth(h, 4.0)
@@ -109,6 +128,12 @@ def test_gamma_holds_match_simulation(lumpy, h):
 def test_horizon_must_fit_the_span(expo):
     with pytest.raises(ValueError):
         renewal(expo, 0.01, 0.5).path(0.6)
+
+
+def test_unvisited_states_forecast_nan(expo):
+    r = renewal(expo, 0.01, 1.0)
+    top = ladder([0.0, 1.0], [201, 201], [1, 2], [1, 1])
+    assert np.isnan(r.forecast(0.3, top, [0.5, 1.5])).all()
 
 
 def test_one_move_chain_is_the_first_step(expo):
