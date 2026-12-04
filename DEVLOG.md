@@ -3581,3 +3581,115 @@ Design notes:
 Next: a clock-time version of the state chain (continuous-time transitions
 between book events, so a decaying intensity is part of the model), attribution
 on the drift rows, then the intraday clock in the agent calibration.
+
+## 2026-12-04: the microprice chain in clock time, where the drift GLFT loses
+
+Built:
+
+- `micro.lookup`: the (spread, imbalance, aux) table read shared by
+  `Microprice.adjust` and the new generator, so any per-state array can be
+  queried the same way.
+- `Tops.at(t)`: the quote in force at arbitrary instants. `micro.clocked`
+  merges the book updates in a window with a regular grid.
+- `micro.Generator` and `micro.generator`: a continuous-time chain on the
+  same states. Albert (1962) MLE, rate i -> j = jumps over time spent in i;
+  mid moves are kept apart from state changes (`moves`, and `sizes` by move
+  size), self-transitions without a move only add holding time, and the data
+  is mirrored the same way as the event chain. `Generator.mean(h)` is the
+  expected mid change over a clock horizon h, the integral of exp(As) v, taken
+  from one exponential of the generator bordered by the drift vector.
+- `examples/micro_clock.py`: event chain, clock chain (50 ms grid), direct
+  and the generator's 10 s forecast for the plain, clock, 1 s flow and clock +
+  flow states, six symbols, morning/afternoon cross-fit, plus a split of each
+  chain's error into the first move (G1) and the propagation (g*).
+- `Model.rows(v)`: quotes from any v vector. `glft.along` steps
+  dv/ds = M(mu(s)) v backward along a drift path for a batch of paths at once,
+  with exact exponentials from a batched eigendecomposition (M is symmetric
+  tridiagonal). `glft.decay_table` is the quote table for drifts that decay as
+  mu0 exp(-rho s), cached per process.
+- `DriftGLFT(rho=)`: reads the lean as the start of a decaying drift,
+  mu0 = shift rho / (1 - exp(-rho H)), so the expected move over the horizon
+  still equals the lean.
+- `examples/drift_attribution.py`: no lean, price shift 1x and 2x, constant
+  drift 1x, decaying drift 1x and 2x, 600 sessions each, attribution, mean
+  position by forecast, carry split by whether the position leans with the
+  forecast.
+
+Checks:
+
+- Generator on a simulated two-state chain (flip 2, up-move 3 per minute):
+  rates within 4%, rows of A sum to zero, holding times add up to the observed
+  span, mean(h) against u (1 - e^(-2ah)) / 2a at 0.01 to 5 minutes within 6%,
+  mean(1e-4) equal to drift times h, mean(50 / a) equal to the event chain's
+  g* to 1e-3 (the Cesaro limit), antisymmetric under the mirror with a random
+  aux state.
+- Plain chain g* on clock samples equals the event chain g*; clock samples
+  with an age state add at least 1.5 times the state-change rate.
+- `decay_table` against `solve_ivp` of the same backward equation within
+  2e-3 ticks; a constant path keeps the stationary quotes to 1e-9; rho = 500
+  gives the zero-drift quotes; the skew at zero inventory grows monotonically
+  from the stationary drift table (rho = 0) through rho = 0.05, 1 and 10 to zero
+  drift.
+- The batched eigendecomposition gives the same rows as scipy's expm to the
+  printed three decimals, 1.8 s for 161 drifts against 28 s (both timed with
+  another study running).
+
+Measured, clock time (five-move slope out of sample, then 10 s R^2):
+
+- 1 s flow chain slope, event against clock: CSCO 0.60/0.60, INTC 0.64/0.65,
+  CMCSA 0.76/0.77, MSFT 0.44/0.45, AAPL 0.16/0.17, QQQ 0.62/0.63.
+- First move against propagation, morning in sample (direct regressed on the
+  chain): flow G1 slopes 0.68 to 0.91, flow g* slopes 0.18 to 0.67; plain
+  0.73 to 1.27 and 0.91 to 1.81.
+- 10 s R^2 for the flow state, event chain against generator: CSCO -0.057
+  -> -0.020, INTC -0.015 -> -0.008, CMCSA -0.054 -> -0.000, MSFT 0.003 ->
+  0.003, AAPL -0.046 -> -0.039, QQQ 0.007 -> 0.007. Plain chain 0.044, 0.032,
+  0.039, 0.010, -0.001, 0.012.
+
+Measured, drift attribution (600 sessions, ticks, se in brackets):
+
+- P&L: no lean -62.1 (3.2), shift 1x -32.0 (2.7), shift 2x -25.9 (2.4),
+  drift 1x -42.2 (2.8), decay 1x -40.9 (2.9), decay 2x -43.3 (2.9).
+- Shift 1x against drift 1x: spread 170.7/170.5, adverse -128.5/-129.0,
+  inventory -74.4/-83.7, fills 187/194, mean |q| 0.93/1.02.
+- Position per tick of forecast: -4.02 no lean, -2.60 shift, -2.71 drift,
+  -2.99 decay. Carry with the forecast +0.3 shift, +4.9 drift; against it
+  -161.1 shift, -179.4 drift.
+- Quote centre shift for a one-tick forecast by inventory -4, -2, 0: drift
+  table 0.48, 0.66, 0.99; decay table 0.47, 0.60, 0.84; price shift 1.0 at
+  every inventory.
+
+Design notes:
+
+- The clock chain was built to test my reading of the flow-chain failure, that
+  the event chain cannot see the intensity decay. The micro_state run already
+  evaluated states at the query instant, so the event chain's transition out
+  of a hot state lands in whatever cooled state the next update sees; adding
+  grid points only splits that transition into decay steps and moves which
+  state a move is credited to. g* barely moves. The G1/g* split puts the error
+  in the propagation: the first move from a flow state is about right, the
+  chain then treats the post-move flow state as fresh and adds another move,
+  while in the data the follow-through after a burst is weaker. A state that
+  carries the burst's age or count (path dependence) is the next thing to try,
+  or a semi-Markov chain with holding-time distributions that are not
+  exponential.
+- Time spent in a valid state just before a spread wider than n_spread is
+  dropped along with the exit, the same censoring as the event chain. Keeping
+  the time and losing the exit would make the generator leak, and the forecast
+  would decay to zero for the wrong reason.
+- The generator 10 s forecast on CSCO's balanced hot-buy state is +0.56 ticks,
+  close to its g* of +0.61. The chain reaches most of its long-run change within
+  10 s, which is why its 10 s forecast carries the same overshoot.
+- The drift bot's problem is inventory-dependent repricing. Short into a
+  rising forecast, the GLFT table with drift wants to buy back but the bid
+  moves half as far as the forecast, so it buys back later and higher. The
+  closed-form approximation that suggested 1.6 times the price shift is only
+  valid for small drift; the exact table gives 0.99 at zero inventory.
+- `decay_table` ignores future excitation: the drift path is the mean decay
+  from the current state, not an expectation over new bursts. A per-state HJB
+  on (q, excitation) with jumps would be the full version; this run says the
+  persistence of the drift is not where the money goes, so it is not urgent.
+
+Next: path dependence in the microprice state (age or size of the current
+burst), the intraday clock in the agent calibration, and depth as a control
+for the alpha quoter.
