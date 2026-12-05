@@ -1,0 +1,132 @@
+import math
+
+import numpy as np
+import pytest
+from scipy.integrate import solve_ivp
+
+from mmsim import glft
+from mmsim.burst import Model, solve
+from mmsim.hawkes import Hawkes
+
+A, K, PHI, Q = 2.1, 3.6, 0.15, 5
+QUIET = Hawkes.make([0.94, 0.94], np.zeros((2, 2)), 6.0)
+HOT = Hawkes.symmetric(0.94, 0.6, 0.1, 6.0)
+LOPSIDED = Hawkes.make([0.3, 0.5], [[3.0, 1.2], [0.4, 2.5]], 6.0)
+
+
+def glft_twin():
+    g = 0.3
+    A2 = A * math.exp(-1) * (1 + g / K) ** (1 + K / g)
+    return glft.Model(math.sqrt(2 * PHI / g), A2, K, g, Q)
+
+
+def paths(m, T, depths, q0, x0, y0, n=200_000, seed=0):
+    rng = np.random.default_rng(seed)
+    mu, a, beta = m.hawkes.mu, m.hawkes.alpha, m.beta
+    pb, pa = m.fill(np.asarray(depths[0])), m.fill(np.asarray(depths[1]))
+    t, x, y = np.zeros(n), np.full(n, x0), np.full(n, y0)
+    q, w = np.full(n, q0), np.zeros(n)
+    live = np.ones(n, dtype=bool)
+    while live.any():
+        k = np.flatnonzero(live)
+        bound = mu.sum() + x[k] + y[k]
+        h = np.minimum(rng.exponential(1 / bound), T - t[k])
+        w[k] -= m.phi * q[k] ** 2 * h
+        f = np.exp(-beta * h)
+        x[k] *= f
+        y[k] *= f
+        t[k] += h
+        go = t[k] < T
+        live[k[~go]] = False
+        k, bound = k[go], bound[go]
+        u = rng.random(len(k)) * bound
+        lb = mu[0] + x[k]
+        buy = u < lb
+        sell = ~buy & (u < lb + mu[1] + y[k])
+        r = rng.random(len(k))
+        lifted = buy & (r < pa) & (q[k] > -m.Q)
+        hit = sell & (r < pb) & (q[k] < m.Q)
+        q[k] += hit.astype(int) - lifted
+        w[k] += lifted * depths[1] + hit * depths[0]
+        w[k] += m.eps * q[k] * (buy.astype(int) - sell)
+        x[k] += buy * a[0, 0] + sell * a[0, 1]
+        y[k] += buy * a[1, 0] + sell * a[1, 1]
+    return w
+
+
+def test_quiet_flow_is_the_glft_system():
+    sol = solve(Model(A, K, PHI, Q, QUIET, cap=False, n=11))
+    g = glft_twin()
+    bids, asks = g.quotes(math.inf)
+    np.testing.assert_allclose(sol.bid[:-1, 0, 0] - 1 / K, bids[:-1] - g.base, atol=1e-6)
+    np.testing.assert_allclose(sol.ask[1:, 0, 0] - 1 / K, asks[1:] - g.base, atol=1e-6)
+
+
+def test_decaying_intensity_matches_the_ode():
+    m = Model(A, K, PHI, Q, QUIET, cap=False, n=41)
+    sol = solve(m)
+    x0 = m.grid[20]
+    mu, qs = m.hawkes.mu[0], m.q.astype(float)
+    c = A * math.exp(-1) / m.rate
+
+    def back(s, v):
+        lam = mu + x0 * math.exp(-m.beta * s)
+        up = np.append(v[1:], 0.0)
+        dn = np.insert(v[:-1], 0, 0.0)
+        return K * PHI * qs**2 * v - c * (lam * dn + mu * up)
+
+    end = glft_twin().v(math.inf)
+    v = end
+    for s in np.arange(5.0, 0.0, -0.25):
+        v = solve_ivp(back, (s, s - 0.25), v, rtol=1e-10, atol=1e-14).y[:, -1]
+        v /= v.max()
+    d = np.diff(np.log(v)) / K
+    np.testing.assert_allclose(sol.bid[:-1, 20, 0], 1 / K - d, atol=1e-3)
+    np.testing.assert_allclose(sol.ask[1:, 20, 0], 1 / K + d, atol=1e-3)
+
+
+def test_fixed_quotes_match_monte_carlo():
+    m = Model(A, K, PHI, Q, HOT, eps=0.26, n=41)
+    depths = (0.5, 0.7)
+    sol = solve(m, T=2.0, policy=depths)
+    for q0, x0, y0 in ((0, 0.0, 0.0), (2, 10.0, 0.0), (-1, 2.5, 22.5)):
+        w = paths(m, 2.0, depths, q0, x0, y0, seed=q0 + 7)
+        se = w.std() / math.sqrt(len(w))
+        assert abs(sol.value(q0, x0, y0) - w.mean()) < 3 * se + 0.005
+
+
+def test_optimal_quotes_beat_fixed_ones():
+    m = Model(A, K, PHI, Q, HOT, eps=0.26, n=21)
+    best = solve(m, T=2.0)
+    for depths in ((0.5, 0.5), (0.3, 1.0)):
+        assert (best.h >= solve(m, T=2.0, policy=depths).h - 1e-9).all()
+    shaken = (best.bid + 0.1, best.ask)
+    assert (best.h >= solve(m, T=2.0, policy=shaken).h - 1e-9).all()
+
+
+def test_mirror():
+    sol = solve(Model(A, K, PHI, Q, HOT, eps=0.26, n=21))
+    np.testing.assert_allclose(sol.ask[1:], sol.bid[:-1][::-1].transpose(0, 2, 1), atol=1e-9)
+
+
+def test_buy_pressure_raises_the_quotes():
+    m = Model(A, K, PHI, Q, HOT, eps=0.26, n=21)
+    sol = solve(m)
+    c = [sol.centre(x, 0.0) for x in m.grid]
+    assert c[0] == pytest.approx(0.0, abs=1e-9)
+    assert (np.diff(c) > 0).all()
+    assert (sol.bid[Q, 1:, 0] <= sol.bid[Q, 0, 0]).all()
+
+
+def test_cap_keeps_fills_below_one():
+    m = Model(A, K, PHI, Q, LOPSIDED, eps=0.3, n=21)
+    sol = solve(m)
+    for t in (sol.bid, sol.ask):
+        assert np.nanmin(t) >= m.floor - 1e-12
+        assert np.nanmax(m.fill(t)) <= 1 + 1e-12
+
+
+def test_needs_one_decay():
+    two = Hawkes.make([0.5, 0.5], [[1.0, 0.0], [0.0, 1.0]], [[3.0, 4.0], [4.0, 3.0]])
+    with pytest.raises(ValueError):
+        Model(A, K, PHI, Q, two)
