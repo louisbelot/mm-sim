@@ -114,6 +114,7 @@ class Context:
         self.owner = owner
         self.account = account
         self.orders: dict[int, LiveOrder] = {}
+        self.sent = 0
         self.history: list[Sample] = []
         self._position = 0
         self._mark = math.nan
@@ -177,6 +178,7 @@ class Context:
         post_only: bool = False,
     ) -> int:
         oid = next(self._sim._ids)
+        self.sent += 1
         self.orders[oid] = LiveOrder(side, 0 if kind == OrderType.MARKET else price, qty)
         owner = self.owner
         self._sim._send(
@@ -201,11 +203,13 @@ class Context:
         if o is None or o.canceling:
             return
         o.canceling = True
+        self.sent += 1
         self._sim._send(self, lambda b: b.cancel(oid))
 
     def modify(self, oid: int, price: int, qty: int) -> None:
         o = self.orders.get(oid)
         if o is not None and not o.canceling:
+            self.sent += 1
             self._sim._send(self, lambda b: b.modify(oid, price, qty))
 
     def cancel_all(self) -> None:

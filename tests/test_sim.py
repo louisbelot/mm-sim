@@ -119,6 +119,19 @@ def test_modify_and_cancel_track_open_orders():
     sim.run(1.0)
 
 
+def test_messages_count_what_reaches_the_exchange():
+    def start(ctx):
+        oid = ctx.buy(100, 4)
+        ctx.modify(oid, 100, 2)
+        ctx.cancel(oid)
+        ctx.cancel(oid)
+        ctx.sell(105, 1)
+
+    sim = make([], Recorder(start))
+    sim.run(1.0)
+    assert sim.contexts[0].sent == 4
+
+
 def test_rejected_order_is_forgotten():
     agent = Recorder(lambda ctx: ctx.buy(100, 0))
     sim = make([], agent)
