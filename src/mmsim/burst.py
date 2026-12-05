@@ -17,6 +17,7 @@ class Model:
     Q: int
     hawkes: Hawkes
     eps: float = 0.0
+    zeta: float = 0.0
     top: float = 40.0
     n: int = 41
     power: float = 2.0
@@ -135,8 +136,8 @@ def solve(
 
     def tables(h: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         hb, hs = _move(h, *buy), _move(h, *sell)
-        Db = m.eps + hb[1:] - hb[:-1]
-        Ds = m.eps + hs[:-1] - hs[1:]
+        Db = m.eps + m.zeta * (1 - q[1:]) + hb[1:] - hb[:-1]
+        Ds = m.eps + m.zeta * (1 + q[:-1]) + hs[:-1] - hs[1:]
         if fixed is None:
             da = np.maximum(Db + 1 / m.k, m.floor)
             db = np.maximum(Ds + 1 / m.k, m.floor)
@@ -175,3 +176,4 @@ def solve(
     bid, ask = np.full(shape, np.nan), np.full(shape, np.nan)
     bid[:-1], ask[1:] = db, da
     return Solution(m, step * dt, h, bid, ask)
+
