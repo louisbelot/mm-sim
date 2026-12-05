@@ -9,7 +9,8 @@ from dataclasses import dataclass
 import numpy as np
 
 from .accounting import Fill
-from .book import Book, Event, EventType, OrderType, Reason, Side, Tif
+from .auction import Cross, clearing, extension, pairs
+from .book import Book, Event, EventType, Order, OrderType, Reason, Side, Tif
 from .bots import Quoter
 from .execution import Pov, shortfall
 from .flow import ZeroIntelligence
@@ -23,10 +24,18 @@ class Rule:
     trip: float | None = None
     pause: float = 5.0
     window: float = 5.0
+    auction: bool = False
+    collar: float | None = None
+    extend: float = 5.0
+    extensions: int = 6
 
     def __post_init__(self) -> None:
         if self.limit is not None and self.band is None:
             raise ValueError("a limit state needs a band")
+
+    @property
+    def width(self) -> float | None:
+        return self.collar or self.band or self.trip
 
 
 class Guard(Book):
@@ -42,6 +51,13 @@ class Guard(Book):
         self._since: float | None = None
         self._paused = False
         self._until = -math.inf
+        self._held: dict[int, Order] = {}
+        self._out: list[Event] = []
+        self._lo: int | None = None
+        self._hi: int | None = None
+        self._extended = 0
+        self.crosses: list[tuple[float, int, int]] = []
+        self.extensions: list[tuple[float, int, int]] = []
 
     def halted(self) -> bool:
         self._tick(self.clock())
@@ -65,8 +81,17 @@ class Guard(Book):
         post_only: bool = False,
     ) -> list[Event]:
         now = self._enter()
+        if self._crossing():
+            if oid in self._held:
+                return self._flush(
+                    [Event(EventType.REJECTED, oid, side, reason=Reason.DUPLICATE_ID)]
+                )
+            out = super().submit(
+                oid, side, price, qty, owner=owner, kind=kind, tif=tif, post_only=post_only
+            )
+            return self._flush(out)
         if self._paused and self._marketable(side, price, kind):
-            return [Event(EventType.REJECTED, oid, side, reason=Reason.HALTED)]
+            return self._flush([Event(EventType.REJECTED, oid, side, reason=Reason.HALTED)])
         b = self.bands()
         if b is not None and not post_only:
             lo, hi = b
@@ -79,26 +104,87 @@ class Guard(Book):
             oid, side, price, qty, owner=owner, kind=kind, tif=tif, post_only=post_only
         )
         self._leave(now, out)
-        return out
+        return self._flush(out)
 
     def modify(self, oid: int, price: int, qty: int) -> list[Event]:
         now = self._enter()
+        if self._crossing():
+            h = self._held.get(oid)
+            if h is None or qty <= 0 or price <= 0:
+                return self._flush(super().modify(oid, price, qty))
+            del self._held[oid]
+            out = [Event(EventType.MODIFIED, oid, h.side, price, qty)]
+            self._execute(Order(oid, h.owner, h.side, price, qty), OrderType.LIMIT, Tif.GTC, out)
+            return self._flush(out)
         o = self._orders.get(oid)
         if o is not None:
             if self._paused and self._marketable(o.side, price, OrderType.LIMIT):
-                return [Event(EventType.REJECTED, oid, o.side, reason=Reason.HALTED)]
+                return self._flush([Event(EventType.REJECTED, oid, o.side, reason=Reason.HALTED)])
             b = self.bands()
             if b is not None:
                 price = max(price, b[0]) if o.side == Side.SELL else min(price, b[1])
         out = super().modify(oid, price, qty)
         self._leave(now, out)
-        return out
+        return self._flush(out)
 
     def cancel(self, oid: int) -> list[Event]:
         now = self._enter()
+        h = self._held.pop(oid, None)
+        if h is not None:
+            out = [Event(EventType.CANCELED, oid, h.side, qty=h.qty, reason=Reason.USER)]
+            return self._flush(out)
         out = super().cancel(oid)
         self._leave(now, out)
-        return out
+        return self._flush(out)
+
+    def held(self) -> list[Order]:
+        return [Order(o.id, o.owner, o.side, o.price, o.qty) for o in self._held.values()]
+
+    def indicative(self, free: bool = False) -> Cross:
+        bids, asks = self._interest()
+        lo, hi = (None, None) if free else (self._lo, self._hi)
+        return clearing(_shares(bids), _shares(asks), self.ref, lo, hi)
+
+    def _crossing(self) -> bool:
+        return self._paused and self.rule.auction
+
+    def _execute(self, t: Order, kind: OrderType, tif: Tif, out: list[Event]) -> None:
+        if not self._crossing():
+            super()._execute(t, kind, tif, out)
+            return
+        why = None
+        if not self._marketable(t.side, t.price, kind):
+            if tif == Tif.GTC:
+                self._rest(t)
+            else:
+                why = Reason.UNFILLED
+        elif tif != Tif.GTC:
+            why = Reason.HALTED
+        elif t.post_only:
+            why = Reason.POST_ONLY
+        else:
+            self._held[t.id] = t
+        if why is not None:
+            out.append(Event(EventType.CANCELED, t.id, t.side, qty=t.qty, reason=why))
+
+    def _interest(self) -> tuple[list[Order], list[Order]]:
+        out = []
+        for side in Side:
+            sign = 1 if side == Side.SELL else -1
+            book = [o for lvl in self.levels(side) for o in lvl.orders.values()]
+            held = [o for o in self._held.values() if o.side == side]
+            limit = sorted(
+                [(o, 0) for o in book] + [(o, 1) for o in held if o.price],
+                key=lambda x: (sign * x[0].price, x[1]),
+            )
+            out.append([o for o in held if not o.price] + [o for o, _ in limit])
+        return out[0], out[1]
+
+    def _flush(self, out: list[Event]) -> list[Event]:
+        if not self._out:
+            return out
+        done, self._out = self._out, []
+        return done + out
 
     def _enter(self) -> float:
         now = self.clock()
@@ -139,17 +225,79 @@ class Guard(Book):
     def _tick(self, now: float) -> None:
         if self._since is not None and now >= self._since + self.rule.limit:
             self._halt(self._since + self.rule.limit)
-        if self._paused and now >= self._until:
+        while self._paused and now >= self._until:
+            px = None
+            if self.rule.auction:
+                px = self._reopen(self._until)
+                if self._paused:
+                    continue
             self._paused = False
-            self.ref = math.nan
             self._window.clear()
             self._sum = 0
+            self.ref = math.nan
+            if px is not None:
+                self.ref = self._sum = px
+                self._window.append((self._until, px))
+
+    def _reopen(self, t: float) -> int | None:
+        r = self.rule
+        bids, asks = self._interest()
+        b, a = _shares(bids), _shares(asks)
+        lo, hi = self._lo, self._hi
+        if lo is None or self._extended == r.extensions:
+            cross = clearing(b, a, self.ref)
+        else:
+            cross = clearing(b, a, self.ref, lo, hi)
+            way = extension(clearing(b, a, self.ref), cross, lo, hi)
+            if way:
+                step = math.ceil(r.width)
+                self._lo, self._hi = (lo - step, hi) if way < 0 else (lo, hi + step)
+                self._extended += 1
+                self._until = t + r.extend
+                self.extensions.append((t, self._lo, self._hi))
+                self.pauses[-1] = (self.pauses[-1][0], self._until)
+                return None
+        self._paused = False
+        if cross.price is not None:
+            self._uncross(t, bids, asks, cross.price, cross.qty)
+        for o in list(self._held.values()):
+            del self._held[o.id]
+            if o.price:
+                self._rest(o)
+            else:
+                self._out.append(
+                    Event(EventType.CANCELED, o.id, o.side, qty=o.qty, reason=Reason.UNFILLED)
+                )
+        return cross.price
+
+    def _uncross(self, t: float, bids: list[Order], asks: list[Order], px: int, qty: int) -> None:
+        for i, j, q in pairs(_shares(bids), _shares(asks), px, qty):
+            buy, sell = bids[i], asks[j]
+            taker, maker = (buy, sell) if buy.id > sell.id else (sell, buy)
+            self._out.append(Event(EventType.TRADE, taker.id, taker.side, px, q, maker=maker.id))
+            for o in (buy, sell):
+                o.qty -= q
+                if o.id in self._held:
+                    if o.qty == 0:
+                        del self._held[o.id]
+                else:
+                    self.level(o.side, o.price).qty -= q
+                    if o.qty == 0:
+                        self._remove(o)
+        self.trades.append((t, px, qty))
+        self.crosses.append((t, px, qty))
 
     def _halt(self, t: float) -> None:
         self._since = None
         self._paused = True
         self._until = t + self.rule.pause
         self.pauses.append((t, self._until))
+        self._extended = 0
+        w = self.rule.width
+        if self.rule.auction and w is not None and not math.isnan(self.ref):
+            self._lo, self._hi = math.ceil(self.ref - w), math.floor(self.ref + w)
+        else:
+            self._lo = self._hi = None
 
     def _marketable(self, side: Side, price: int, kind: OrderType) -> bool:
         if kind == OrderType.MARKET:
@@ -159,6 +307,10 @@ class Guard(Book):
             return ask is not None and price >= ask
         bid = self.best_bid()
         return bid is not None and price <= bid
+
+
+def _shares(orders: list[Order]) -> list[tuple[int | None, int]]:
+    return [(o.price or None, o.qty) for o in orders]
 
 
 class Stops(Agent):

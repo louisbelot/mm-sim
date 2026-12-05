@@ -309,3 +309,116 @@ def test_session_is_reproducible_and_calm_without_a_seller():
     assert a.far == 0 and a.dumped == 0
     b = session(3, Rule(band=10, limit=0.25), qty=200, rate=0.5, **kw)
     assert 0 < b.sold <= 200 and b.cost > 0
+
+
+AUCTION = Rule(band=3, limit=0.25, pause=5.0, auction=True)
+
+
+def halted_ladder(rule=AUCTION):
+    g, ids = ladder(rule)
+    g.submit(next(ids), Side.SELL, 0, 10, kind=OrderType.MARKET)
+    g.clock = lambda: 0.3
+    assert g.halted()
+    return g, ids
+
+
+def test_auction_holds_crossing_orders_and_rests_the_rest():
+    g, ids = halted_ladder()
+    before = g.depth(Side.BUY, 20), g.depth(Side.SELL, 20)
+    m = next(ids)
+    assert g.submit(m, Side.BUY, 0, 2, kind=OrderType.MARKET)[0].type == EventType.ACCEPTED
+    s = next(ids)
+    assert g.submit(s, Side.SELL, 96, 1)[0].type == EventType.ACCEPTED
+    assert (g.depth(Side.BUY, 20), g.depth(Side.SELL, 20)) == before
+    assert [o.id for o in g.held()] == [m, s]
+    assert g.submit(next(ids), Side.BUY, 99, 1)[0].type == EventType.ACCEPTED
+    assert g.best_bid() == 99 and g.audit() == ""
+    out = g.submit(next(ids), Side.SELL, 0, 1, kind=OrderType.MARKET, tif=Tif.IOC)
+    assert out[-1].reason == Reason.HALTED
+    out = g.submit(next(ids), Side.SELL, 115, 1, tif=Tif.IOC)
+    assert out[-1].reason == Reason.UNFILLED and g.best_ask() == 101
+    assert g.submit(s, Side.SELL, 95, 1)[0].reason == Reason.DUPLICATE_ID
+    assert g.indicative() == g.indicative(free=True)
+    assert g.indicative().price == 101
+
+    g.clock = lambda: 5.3
+    out = g.submit(next(ids), Side.SELL, 120, 1)
+    assert prints(out) == [101, 101]
+    assert g.crosses == [(5.25, 101, 2)]
+    assert g.held() == [] and g.audit() == ""
+    assert g.best_bid() == 99 and g.best_ask() == 120
+    assert g.ref == 101 and not g.halted()
+
+
+def test_held_orders_cancel_and_modify():
+    g, ids = halted_ladder()
+    a, b = next(ids), next(ids)
+    g.submit(a, Side.SELL, 0, 3, kind=OrderType.MARKET)
+    g.submit(b, Side.SELL, 95, 2)
+    out = g.cancel(a)
+    assert out[0].type == EventType.CANCELED and out[0].qty == 3
+    out = g.modify(b, 110, 2)
+    assert out[0].type == EventType.MODIFIED
+    assert g.held() == [] and g.best_ask() == 101
+    out = g.modify(b, 90, 2)
+    assert [o.id for o in g.held()] == [b] and g.best_ask() == 101
+
+
+def test_imbalance_outside_the_collar_extends_the_halt():
+    g, ids = halted_ladder(Rule(band=3, limit=0.25, pause=5.0, auction=True, extensions=2))
+    big = next(ids)
+    g.submit(big, Side.SELL, 0, 20, kind=OrderType.MARKET)
+    assert g.indicative(free=True).price == 90
+    g.clock = lambda: 6.0
+    assert g.halted()
+    assert g.extensions == [(5.25, 95, 103)]
+    assert g.pauses == [(0.25, 10.25)]
+    g.clock = lambda: 16.0
+    out = g.submit(next(ids), Side.BUY, 80, 1)
+    assert [e[1:] for e in g.extensions] == [(95, 103), (92, 103)]
+    assert prints(out) == [90] * 8
+    left = [e for e in out if e.type == EventType.CANCELED]
+    assert [(e.id, e.qty, e.reason) for e in left] == [(big, 12, Reason.UNFILLED)]
+    assert g.crosses == [(15.25, 90, 8)] and g.pauses == [(0.25, 15.25)]
+    assert g.best_bid() == 80 and g.audit() == ""
+
+
+@pytest.mark.parametrize("seed", range(60))
+def test_reopening_cross_is_one_price_and_leaves_no_cross(seed):
+    rng = random.Random(seed)
+    g, ids = halted_ladder(Rule(band=3, limit=0.25, pause=5.0, auction=True, extensions=0))
+    live = []
+    for _ in range(40):
+        u = rng.random()
+        if u < 0.7:
+            oid = next(ids)
+            side = rng.choice(list(Side))
+            if rng.random() < 0.25:
+                g.submit(oid, side, 0, rng.randint(1, 5), kind=OrderType.MARKET)
+            else:
+                g.submit(oid, side, rng.randint(88, 106), rng.randint(1, 5))
+            live.append(oid)
+        elif live and u < 0.85:
+            g.cancel(live.pop(rng.randrange(len(live))))
+        elif live:
+            g.modify(rng.choice(live), rng.randint(88, 106), rng.randint(1, 5))
+    held = g.held()
+    bids = [(o.price or None, o.qty) for o in held if o.side == Side.BUY]
+    bids += [(o.price, o.qty) for o in g.orders(Side.BUY)]
+    asks = [(o.price or None, o.qty) for o in held if o.side == Side.SELL]
+    asks += [(o.price, o.qty) for o in g.orders(Side.SELL)]
+    want = g.indicative(free=True)
+    g.clock = lambda: 6.0
+    out = g.cancel(-1)
+    trades = [e for e in out if e.type == EventType.TRADE]
+    assert want.price is not None
+    assert sum(e.qty for e in trades) == want.qty
+    assert {e.price for e in trades} == {want.price}
+    bought = sum(q for p, q in bids if p is None or p >= want.price)
+    sold = sum(q for p, q in asks if p is None or p <= want.price)
+    assert want.qty == min(bought, sold)
+    assert g.held() == [] and g.audit() == ""
+    unfilled = sum(e.qty for e in out if e.reason == Reason.UNFILLED)
+    mb = sum(q for p, q in bids if p is None)
+    ms = sum(q for p, q in asks if p is None)
+    assert unfilled == max(mb - want.qty, 0) + max(ms - want.qty, 0)
