@@ -10,8 +10,8 @@ the Glosten-Milgrom and Kyle models of why spreads and price impact exist,
 queue-position tracking with a measurement of what priority is worth, per-agent
 latency on market data and order entry, Hawkes processes for clustered
 order flow, a quoting signal that reads the Hawkes intensity off the public
-trade tape, and an exact split of P&L into spread, adverse selection and
-inventory. Sessions can run on the C++ [orderbook](https://github.com/louisbelot/orderbook)
+trade tape, an HJB market maker with that intensity in its state, and an
+exact split of P&L into spread, adverse selection and inventory. Sessions can run on the C++ [orderbook](https://github.com/louisbelot/orderbook)
 engine instead of the Python book, and several bots can compete in one session.
 The background market can also be a real day of NASDAQ ITCH data for one stock,
 the flow models can be calibrated from it, and a queue-reactive model fitted to
@@ -1217,6 +1217,97 @@ lean, mu0 = shift rho / (1 - exp(-rho H)). It does not help: -40.9 at 1x and
 same shape, 0.84 ticks at zero inventory and 0.47 at -4. Inventory-dependent
 repricing, not the life of the drift, is what costs money here. The study runs
 3,600 sessions in under ten minutes on 16 cores.
+
+### The full HJB: the excitation as state
+
+The lean bots above all bolt a forecast onto GLFT. `mmsim.burst` instead puts
+the Hawkes excitation into the control problem, in the spirit of Cartea,
+Jaimungal and Ricci (2014, "Buy low, sell high: a high frequency trading
+perspective"). The state is the inventory q and the excess intensities x and y
+of market buys and sells. Between events both decay at the common rate beta.
+A market buy arrives at rate mu_b + x, kicks the excitation by
+(alpha_bb, alpha_sb), moves the mid up by eps and lifts our ask at depth d
+with probability (A / lambda_bar) exp(-k d), where lambda_bar is the mean
+market-order rate per side, so the fill rate equals GLFT's at average flow.
+Sells mirror this. The objective is risk neutral with a running penalty
+phi q^2:
+
+    h_tau = -phi q^2 + q eps (lam_b - lam_s) - beta (x h_x + y h_y)
+            + lam_b (h(q, z_b) - h(q, z)) + lam_b max_d p(d) (d - D_b)
+            + (the same for sells)
+    D_b   = eps + h(q, z_b) - h(q - 1, z_b),   d* = max(D_b + 1/k, floor)
+
+The quote is evaluated at the post-jump excitation z_b: the bot prices its
+ask knowing that the order which fills it also heats up the buy side. The
+floor keeps the fill probability at or below one. I first wrote this with
+GLFT's exponential utility, and with the floor the value diverged at the
+inventory limit: at |q| = 5 the certainty-equivalent cost of waiting,
+gamma^2 sigma^2 q^2 / 2 = 1.125 per minute, is faster than the 0.94 per minute
+at which sells arrive to get the bot out, so the expectation is infinite.
+GLFT avoids that only by letting the fill probability exceed one. The risk
+neutral version is well posed, and with no excitation, no jumps and no floor
+it is the linear system GLFT solves with its gamma -> 0 constants (A/e for
+eta, 1/k for the base depth), which the test checks to 1e-6.
+
+The solver runs in tau on a 41 x 41 excitation grid (power-2 spacing up to 40
+per minute) times 11 inventories: Strang splitting, with the decay done
+semi-Lagrangian (the exact characteristic x exp(-beta dt/2), cubic Lagrange
+interpolation) and a Heun step for the jumps and fills. The first version had
+linear interpolation and a plain Euler step, and a fixed-quote value missed a
+Monte Carlo estimate by 8 standard errors; shrinking dt made it worse, which is
+the numerical diffusion of linear semi-Lagrangian steps. The stationary
+tables take about 9 s each. Checks:
+
+- quiet flow, no jumps, no floor: GLFT's quote rows (mapped constants) to 1e-6;
+- a decaying buy intensity with no new bursts against a `solve_ivp`
+  integration of the linear system along the path, within 1e-3 ticks;
+- the value of fixed quotes from three start states (one at a buy excitation
+  of 10, one at a sell excitation of 22.5) against 200,000 simulated paths
+  with thinning, within 3 se + 0.005;
+- the optimal value dominates fixed and perturbed quotes everywhere, the
+  mirror ask(q, x, y) = bid(-q, y, x) holds to 1e-9, the quote centre rises with
+  buy excitation, and fills never exceed probability one.
+
+`examples/burst_quotes.py` fits the Hawkes model on a 2,000-minute history
+(free decays 5.1 to 8.3 per minute, refit with one decay pinned at their mean,
+5.44), takes eps = kappa = 0.257 ticks per excess market order and
+phi = gamma sigma^2 / 2 = 0.15 for GLFT's gamma of 0.3, and runs 600 sessions
+per bot on the same seeds as the drift study:
+
+| bot | P&L (se) | spread | adverse | inventory | fills | mean abs q |
+|---|---|---|---|---|---|---|
+| GLFT, no lean | -62.1 (3.2) | 196.1 | -135.2 | -123.1 | 220 | 1.26 |
+| GLFT, price shift 1x | -31.3 (2.6) | 168.1 | -124.4 | -75.1 | 185 | 0.93 |
+| GLFT, gamma 5 | -87.4 (2.7) | 146.5 | -154.4 | -79.8 | 156 | 0.52 |
+| HJB, no excitation | +16.8 (1.9) | 155.2 | -91.9 | -46.6 | 123 | 0.65 |
+| HJB | +33.2 (1.7) | 125.1 | -69.0 | -22.9 | 85 | 0.37 |
+| GLFT rows, HJB centre | -38.3 (2.9) | 172.1 | -132.0 | -78.4 | 188 | 0.94 |
+
+![HJB quotes against the forecast, and P&L by source](docs/burst_quotes.png)
+
+The HJB makes 33.2 ticks a session where every GLFT variant loses. Two
+separate things help. The no-excitation HJB (the same solver with the flow flattened to its
+mean rate) already turns -62 into +17: eps is added to both depths, the floor
+stops it from quoting through the mid at large inventory, and it fills half as
+often with a much smaller adverse term. Width alone is not it: GLFT at gamma 5
+quotes 1.0 ticks out at zero inventory and loses more than GLFT at 0.3. The
+excitation state adds another 16.4 ticks, mostly from inventory (-46.6 to
+-22.9) and adverse selection (-91.9 to -69.0).
+
+The left panel shows how. During a buying burst both of the HJB's quotes move
+up, but not together: at zero inventory and a forecast of +0.73 ticks the bid
+rises 1.03 ticks while the ask moves out 0.39, because the next lift of the ask
+comes with more buying behind it. The position per tick of forecast falls from
+-2.73 (price shift) to -1.07. The last row is the test the drift study asked
+for, GLFT's drift-free inventory rows around the HJB's own zero-inventory
+centre: it loses 7 ticks to the plain price shift, so the money is in the
+inventory-dependent shape of the table, not in where it centres. That is the
+opposite of what the drift GLFT showed, and the reason is the floor and eps:
+the drift table moved its rows at -4 shares by half the forecast, and GLFT rows
+quote through the mid from two shares on. At +2 the HJB keeps its ask at the
+floor until the forecast passes 0.3 and moves its bid up 2.9 ticks over the
+same range. The study runs 3,600 sessions in
+about 6.5 minutes on 16 cores.
 
 ## P&L attribution
 
