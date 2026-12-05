@@ -4038,3 +4038,84 @@ Design notes:
 Next: more sessions per symbol (other ITCH days) to get the replay comparison
 past 2 se, the decay chosen out of sample instead of pinned by hand, and the
 intraday clock in the agent calibration.
+
+## 2026-12-05: impulse control, a quote that costs something to touch
+
+Built:
+
+- `impulse.py`: market making in a Hawkes book as impulse control (Jain,
+  Firoozye, Kochems and Treleaven 2025). State (q, x, y, bid slot, ask slot),
+  where a slot is the number of shares ahead at the touch, stale, or off.
+  Market orders fill the order at the front or take one share off the queue,
+  shares ahead cancel at theta, the touch leaves at away + drag times the
+  opposite intensity, mid moves eps per order and zeta per fill. Cancel and
+  post cost K each. Long-run average QVI solved with the burst HJB's explicit
+  scheme plus a projection after each step.
+- The projection as two one-sided maxes (costs add over sides, the moves
+  commute): 28 to 5 ms a step.
+- `Solution.choose` reads the policy off the continuation value before the
+  projection, vectorized over paths for the Monte Carlo checks; the repost slot
+  can be overridden by the real queue length.
+- `solve(m, policy=...)` evaluates a fixed decision table: `table(sol)` for an
+  optimal policy (also on another model's grid), `chase(m)` for the always-join
+  chaser. With phi 0 this is the expected P&L of the policy.
+- `away_fit`: Poisson MLE of away + drag x lambda from the intensities at the
+  away events and the exposure integrals.
+- `bots.ImpulseQuoter`, and `Context.sent` counting submits, cancels and
+  modifies that reach the exchange.
+- `examples/impulse_mm.py`: four CST worlds (thin or deep book, hot or calm
+  Hawkes), calibration from 24 chaser sessions each, 24 solves, 4,800 sessions,
+  24 policy evaluations, every stage cached in data/impulse/.
+
+Checks:
+
+- Queue race closed form (one ask, no inventory cost, no messages): exact to
+  1e-9.
+- Stationary identity g T + h(start) - E h(end) against 20,000 model paths
+  under the solver's policy: 1.797 vs 1.781 (se 0.015) and 2.961 vs 2.941
+  (0.017). Chaser table: 4.419 vs 4.354 (0.026), 4.383 at half the step, 4.398
+  at a quarter, so the gap is the first-order lag of the projection.
+- Optimal table re-evaluated reproduces the gain to 1e-3; mirror; idempotent
+  projection; stale order worth nothing when messages are free; gain falls
+  with cost; away_fit recovers (0.4, 0.25) from Poisson counts.
+- Simulator: no messages when they are unaffordable, inside the limit, fewer
+  messages at a higher cost, an order alone at the top reads as the touch.
+
+Results (200 sessions per bot, ticks per session):
+
+- Model against simulator, deep books: within 0.3 to 6.1 ticks for every bot
+  (deep calm cost 0.02: 92.4 vs 88.8, se 0.3; deep hot chaser 77.2 vs 71.1,
+  se 1.2).
+- Thin books: the model is too optimistic. Thin calm 45 to 86 expected, 3 to 56
+  realized; thin hot chaser -9.7 expected, -98.6 realized.
+- Message cost 0.02: deep calm 669 to 277 messages for -0.1 gross (2 se 1.0),
+  deep hot 730 to 244 for -1.8 (1.3).
+- The Hawkes state is worth 42.0 ticks (2 se 4.5) in the thin hot book and
+  nothing in the deep hot book (+1.8, 1.4 for the flat-solved bot).
+- Chaser vs impulse at cost 0: 11.5 to 27.6 more gross in thin calm, deep hot
+  and deep calm, holding 2.3 to 2.5 lots at its fills against 0.5; mean/sd per
+  session 14.2 vs 20.0 (deep calm, impulse 0.02) and 4.0 vs 8.8 (deep hot);
+  -98.6 with sd 93 in thin hot.
+
+Design notes:
+
+- First study run thrown away: in deep books the bot cancelled and reposted on
+  every event (80,947 messages in a test session), because the model said a
+  repost lands `join` shares back and the real queue was longer. The bot now
+  passes the real queue length as the repost slot.
+- Second bug, in both bots: `ctx.bid` excludes own orders, so an order alone at
+  the top looked stale. With `ctx.book.best` the fitted theta came out at 0.70
+  to 0.72 in every world (CST input 0.71) and drag fell about fivefold
+  (thin hot 0.98 to 0.19).
+- The phi-penalized gain is not comparable to simulated P&L (the chaser's
+  objective is -300 to -600 a session from inventory alone), hence the policy
+  evaluation with phi 0.
+- zeta fits close to -eps in all four worlds: at 10 seconds a fill moves the
+  mid no more than an average print does.
+- Most solves settle within 30 to 70 model minutes; the chaser tables take 240
+  to 630 and the thin hot book at cost 0.05 takes 330, which is what makes the
+  solve stage 30 minutes.
+
+Next: the thin-book term the model misses (the queue behind the order, a level
+that empties on the fill), warm-started solves, and the impulse bot on the ITCH
+replay with share-sized queues and sized prints.
