@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from functools import cached_property
 
 import numpy as np
+from scipy.optimize import brentq
 
 from .hawkes import Hawkes
 
@@ -177,3 +178,15 @@ def solve(
     bid[:-1], ask[1:] = db, da
     return Solution(m, step * dt, h, bid, ask)
 
+
+def fill_fit(depth: np.ndarray, fills: np.ndarray, orders: np.ndarray) -> tuple[float, float]:
+    d, f, n = (np.asarray(v, dtype=float) for v in (depth, fills, orders))
+    target = f @ d / f.sum()
+
+    def gap(k: float) -> float:
+        w = n * np.exp(-k * (d - d.min()))
+        return w @ d / w.sum() - target
+
+    k = brentq(gap, -50.0, 50.0)
+    c = f.sum() / (n @ np.exp(-k * d))
+    return float(c), float(k)
