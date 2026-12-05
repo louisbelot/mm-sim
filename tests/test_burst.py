@@ -1,12 +1,17 @@
 import math
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 from scipy.integrate import solve_ivp
 
 from mmsim import glft
+from mmsim.book import Side
+from mmsim.bots import BurstCentre, BurstQuoter
 from mmsim.burst import Model, solve
+from mmsim.flow import CSTParams, HawkesFlow
 from mmsim.hawkes import Hawkes
+from mmsim.sim import Print, Simulator
 
 A, K, PHI, Q = 2.1, 3.6, 0.15, 5
 QUIET = Hawkes.make([0.94, 0.94], np.zeros((2, 2)), 6.0)
@@ -130,3 +135,45 @@ def test_needs_one_decay():
     two = Hawkes.make([0.5, 0.5], [[1.0, 0.0], [0.0, 1.0]], [[3.0, 4.0], [4.0, 3.0]])
     with pytest.raises(ValueError):
         Model(A, K, PHI, Q, two)
+
+
+@pytest.fixture(scope="module")
+def hot():
+    return solve(Model(A, K, PHI, 3, HOT, eps=0.26, n=21))
+
+
+def test_centre_follows_the_prints(hot):
+    c = BurstCentre(hot)
+    calm = SimpleNamespace(t=1.0)
+    assert c.lean(calm) == pytest.approx(0.0, abs=1e-9)
+    for t in (1.0, 1.01, 1.02):
+        c.observe(Print(t, Side.BUY, 101, 1))
+    s0 = HOT.stationary_state().sum(axis=1)
+    hits = 1 + math.exp(-0.06) + math.exp(-0.12)
+    want = s0 * math.exp(-0.12) + np.array([3.6, 0.6]) * hits
+    assert c.state(1.02) == pytest.approx(tuple(want))
+    hot_lean = c.lean(SimpleNamespace(t=1.02))
+    later = c.lean(SimpleNamespace(t=1.5))
+    assert hot_lean > later > 0
+
+
+def test_quoter_leans_with_buying(hot):
+    bot = BurstQuoter(hot)
+    ctx = SimpleNamespace(mid=100.5, bid=99, ask=102, position=0, t=1.0)
+    calm = bot.targets(ctx)
+    for t in (0.97, 0.98, 0.99, 1.0):
+        bot.on_trade(ctx, Print(t, Side.BUY, 102, 1))
+    bid, ask = bot.targets(ctx)
+    assert bid >= calm[0] and ask >= calm[1] and (bid, ask) != calm
+    full = SimpleNamespace(mid=100.5, bid=99, ask=102, position=3, t=1.0)
+    assert bot.targets(full)[0] is None
+
+
+def test_quoter_runs_in_a_hawkes_book(hot):
+    bot = BurstQuoter(hot)
+    sim = Simulator(HawkesFlow(CSTParams.sky_perfect(), HOT), [bot], seed=3)
+    sim.seed(10_000, 10_001)
+    sim.run(60)
+    ctx = sim.contexts[0]
+    assert ctx.account.fills
+    assert abs(ctx.position) <= 3
