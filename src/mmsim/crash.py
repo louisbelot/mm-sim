@@ -183,10 +183,9 @@ class Stops(Agent):
         self._sell(ctx)
 
     def _sell(self, ctx: Context) -> None:
-        owed = self.triggered + ctx.position
-        if owed <= 0:
-            return
-        ctx.submit(Side.SELL, 0, owed, kind=OrderType.MARKET)
+        owed = self.triggered + ctx.position - ctx.working(Side.SELL)
+        if owed > 0:
+            ctx.submit(Side.SELL, 0, owed, kind=OrderType.MARKET)
         if self.triggered + ctx.position > 0 and not self._armed:
             self._armed = True
             ctx.set_timer(self.retry)
@@ -207,9 +206,10 @@ class Value(Agent):
     def on_timer(self, ctx: Context) -> None:
         ctx.set_timer(self.rng.expovariate(1 / self.every))
         gap = self.value - ctx.mark()
-        q = min(self.cap, math.floor(self.kappa * abs(gap)))
+        side = Side.BUY if gap > 0 else Side.SELL
+        q = min(self.cap, math.floor(self.kappa * abs(gap))) - ctx.working(side)
         if q > 0:
-            ctx.submit(Side.BUY if gap > 0 else Side.SELL, 0, q, kind=OrderType.MARKET)
+            ctx.submit(side, 0, q, kind=OrderType.MARKET)
 
 
 class Maker(Quoter):
@@ -292,10 +292,14 @@ class Maker(Quoter):
 
     def _unwind(self, ctx: Context, target: int) -> None:
         q = ctx.position
-        if abs(q) <= target:
-            return
         side = Side.SELL if q > 0 else Side.BUY
-        ctx.submit(side, 0, abs(q) - target, kind=OrderType.MARKET)
+        n = (
+            abs(q)
+            - target
+            - sum(o.qty for o in ctx.orders.values() if o.side == side and o.price == 0)
+        )
+        if n > 0:
+            ctx.submit(side, 0, n, kind=OrderType.MARKET)
 
 
 @dataclass(frozen=True, slots=True)

@@ -95,7 +95,7 @@ class Executor(Agent):
     def on_timer(self, ctx: Context) -> None:
         if self._k == 0:
             self.arrival = ctx.mark()
-        qty = self.done[self._k] - abs(ctx.position)
+        qty = self.done[self._k] - abs(ctx.position) - ctx.working(self.side)
         if qty > 0:
             ctx.submit(self.side, 0, qty, kind=OrderType.MARKET)
         self._k += 1
@@ -138,8 +138,9 @@ class Pov(Agent):
         self._seen += p.qty
         own = abs(ctx.position)
         want = min(self.qty, math.floor(self.rate / (1.0 - self.rate) * (self._seen - own)))
-        if want > own:
-            ctx.submit(self.side, 0, want - own, kind=OrderType.MARKET)
+        n = want - own - ctx.working(self.side)
+        if n > 0:
+            ctx.submit(self.side, 0, n, kind=OrderType.MARKET)
 
 
 class Passive(Agent):

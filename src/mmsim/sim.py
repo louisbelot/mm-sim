@@ -167,6 +167,9 @@ class Context:
     def pnl(self) -> float:
         return self.account.value(self.mark())
 
+    def working(self, side: Side) -> int:
+        return sum(o.qty for o in self.orders.values() if o.side == side)
+
     def submit(
         self,
         side: Side,
