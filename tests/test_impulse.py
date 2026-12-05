@@ -1,8 +1,13 @@
 import numpy as np
 import pytest
+from scripted import make, market
 
+from mmsim.book import Side
+from mmsim.bots import ImpulseQuoter
+from mmsim.flow import CSTParams, HawkesFlow
 from mmsim.hawkes import Hawkes
 from mmsim.impulse import CANCEL, KEEP, POST, Model, away_fit, chase, project, solve, table
+from mmsim.sim import Simulator
 
 QUIET = Hawkes.make([0.8, 0.5], np.zeros((2, 2)), 6.0)
 HOT = Hawkes.symmetric(0.94, 0.6, 0.1, 6.0)
@@ -197,3 +202,47 @@ def test_away_fit_recovers_the_rates():
     r0, r1 = away_fit(hits, dt * len(lam), dt * lam.sum())
     assert r0 == pytest.approx(0.4, rel=0.08)
     assert r1 == pytest.approx(0.25, rel=0.06)
+
+
+def quoter_session(sol, minutes=180.0, seed=4):
+    bot = ImpulseQuoter(sol)
+    sim = Simulator(HawkesFlow(CSTParams.sky_perfect(), HOT), [bot], seed=seed)
+    sim.seed(10_000, 10_001)
+    sim.warm_up(10)
+    sim.run(minutes)
+    ctx = sim.contexts[0]
+    q = np.cumsum([f.qty if f.side == Side.BUY else -f.qty for f in ctx.account.fills])
+    return ctx, q
+
+
+def test_quoter_never_pays_for_a_message_it_cannot_afford():
+    ctx, _ = quoter_session(solve(small(HOT, cost=1e6, n=7), T=1.0))
+    assert ctx.sent == 0
+
+
+def test_quoter_stays_inside_its_limits_and_trades():
+    sol = solve(small(HOT, cost=0.0), tol=1e-4)
+    ctx, q = quoter_session(sol)
+    assert len(q) > 10
+    assert np.abs(q).max() <= sol.model.Q
+
+
+def test_message_cost_cuts_traffic():
+    cheap, _ = quoter_session(solve(small(HOT, cost=0.0), tol=1e-4))
+    dear, _ = quoter_session(solve(small(HOT, cost=0.3), tol=1e-4))
+    assert dear.sent < 0.8 * cheap.sent
+
+
+def test_an_order_left_alone_at_the_top_is_at_the_touch():
+    class Seated(ImpulseQuoter):
+        def on_start(self, ctx):
+            self._oids[Side.BUY] = ctx.buy(99, 1)
+
+    sol = solve(small(QUIET, cost=1e6, n=5, top=1.0), T=1.0)
+    bot = Seated(sol)
+    sim = make([(0.5, market(Side.SELL, 5))], bot)
+    sim.run(1.0)
+    ctx = sim.contexts[0]
+    assert ctx.bid is None
+    assert bot.slot(ctx, Side.BUY) == 0
+    assert bot.queue(ctx, Side.BUY) == 0
