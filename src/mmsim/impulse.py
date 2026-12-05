@@ -156,6 +156,7 @@ def solve(
     tol: float = 1e-5,
     check: float = 1.0,
     limit: float = 2000.0,
+    policy: tuple[np.ndarray, np.ndarray] | None = None,
 ) -> Solution:
     z, Q, S, A = m.grid, m.Q, m.states, m.depth
     a, mu = m.hawkes.alpha, m.hawkes.mu
@@ -195,6 +196,8 @@ def solve(
         return F
 
     h = np.zeros((2 * Q + 1, S, S, len(z), len(z)))
+    if policy is not None:
+        apply = _apply(m, *policy)
     every = max(1, round(check / dt))
     last = None
     step = 0
@@ -204,7 +207,7 @@ def solve(
         F = rate(h)
         G = rate(h + dt * F)
         c = _move(h + dt * (F + G) / 2, decay, decay)
-        h = project(m, c)
+        h = project(m, c) if policy is None else c.ravel()[apply[0]] - apply[1]
         step += 1
         if math.isfinite(T):
             if step == steps:
@@ -223,3 +226,29 @@ def solve(
             if step * dt > limit:
                 raise RuntimeError("no stationary value within the time limit")
     return Solution(m, step * dt, h, c, gain)
+
+
+def _apply(m: Model, ub: np.ndarray, ua: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    k, b, a, i, j = np.indices(ub.shape)
+    live = m.live()
+    dest, cost = [], np.zeros(ub.shape)
+    for s, u in ((b, ub), (a, ua)):
+        dest.append(np.select([u == CANCEL, u == POST], [m.off, m.join], s))
+        cost += m.cost * np.select([u == CANCEL, u == POST], [live[s], 1 + live[s]], 0)
+    return np.ravel_multi_index((k, *dest, i, j), ub.shape), cost
+
+
+def table(sol: Solution, grid: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
+    m = sol.model
+    z = m.grid if grid is None else grid
+    k, b, a, i, j = np.indices((2 * m.Q + 1, m.states, m.states, len(z), len(z)))
+    return sol.choose(k - m.Q, b, a, z[i], z[j])
+
+
+def chase(m: Model) -> tuple[np.ndarray, np.ndarray]:
+    k, b, a, _, _ = np.indices((2 * m.Q + 1, m.states, m.states, m.n, m.n))
+    out = []
+    for s, room in ((b, k < 2 * m.Q), (a, k > 0)):
+        u = np.where(s == m.back, CANCEL, KEEP)
+        out.append(np.where((s >= m.back) & room, POST, u))
+    return out[0], out[1]
