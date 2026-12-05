@@ -5,7 +5,7 @@ from typing import Protocol
 
 import numpy as np
 
-from . import alpha, avellaneda, glft
+from . import alpha, avellaneda, burst, glft
 from .accounting import Fill
 from .book import Book, Side
 from .detect import Filter
@@ -364,6 +364,44 @@ class DriftGLFT(GLFT):
         w = (mu - self.mus[j]) / (self.mus[j + 1] - self.mus[j])
         bids, asks = self.table
         return (1 - w) * bids[j] + w * bids[j + 1], (1 - w) * asks[j] + w * asks[j + 1]
+
+
+class BurstCentre:
+    def __init__(self, sol: burst.Solution) -> None:
+        self.sol = sol
+        self.tracker = Tracker(sol.model.hawkes)
+
+    def observe(self, p: Print) -> None:
+        self.tracker.update(p.t, p.side)
+
+    def state(self, t: float) -> tuple[float, float]:
+        e = self.tracker.intensity(t) - self.sol.model.hawkes.mu
+        return float(e[Side.BUY]), float(e[Side.SELL])
+
+    def lean(self, ctx: Context) -> float:
+        return self.sol.centre(*self.state(ctx.t))
+
+
+class BurstQuoter(Quoter):
+    def __init__(self, sol: burst.Solution, *, size: int = 1, keep: int = 0) -> None:
+        super().__init__(size, sol.model.Q * size, keep)
+        self.sol = sol
+        self.flow = BurstCentre(sol)
+
+    def on_trade(self, ctx: Context, p: Print) -> None:
+        self.flow.observe(p)
+
+    def targets(self, ctx: Context) -> tuple[int | None, int | None]:
+        mid = ctx.mid
+        if mid is None:
+            return None, None
+        Q = self.sol.model.Q
+        i = Q + min(max(round(ctx.position / self.size), -Q), Q)
+        bids, asks = self.sol.rows(*self.flow.state(ctx.t))
+        db, da = bids[i], asks[i]
+        bid = None if math.isnan(db) else min(math.floor(mid - db), ctx.ask - 1)
+        ask = None if math.isnan(da) else max(math.ceil(mid + da), ctx.bid + 1)
+        return bid, ask
 
 
 class AlphaTouch(Quoter):
