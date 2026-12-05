@@ -1422,6 +1422,166 @@ shows up in the calibration: with one-tick spreads the floor sits just inside
 the touch, so it changes nothing about where the bot can quote, while 10-second bursts with branching above 0.8
 are what tell the bot when a tick back is the better place to be.
 
+### Impulse control: a quote that costs something to touch
+
+Every quoter above recomputes its target on each book event and moves its order
+whenever the target changes. On a venue that is not free. Each cancel and each
+new order is a message, and a new order joins the back of the queue, so a quote
+that moves also gives up its place. Jain, Firoozye, Kochems and Treleaven (2025,
+arXiv 2510.26438) write market making in a Hawkes book as impulse control for
+that reason: the maker intervenes at discrete times, and between interventions
+its orders stay where they are. Their state has 23 dimensions, so they use deep
+Galerkin networks and PPO, and the Galerkin solver does not converge on their
+full 12-event Hawkes model.
+
+`impulse.py` keeps the problem small enough to solve on a grid and check against
+simulation. The state is inventory q, the excess buy and sell market-order
+intensities (x, y) of a two-sided Hawkes process with one decay (the pair the
+burst HJB uses), and one slot per side: resting at the touch with a shares ahead
+(a = 0 .. join), resting but no longer at the touch (stale), or nothing out.
+Between interventions:
+
+- a buy market order (rate mu_b + x) fills the ask if nothing is ahead of it,
+  and otherwise takes one share off the queue ahead; sells mirror this on the bid;
+- each share ahead cancels at rate theta;
+- the touch leaves a resting order at rate away + drag times the opposite side's
+  intensity (buys pull the price up and away from the bid); a stale order never
+  fills;
+- every market order moves the mid by eps and a fill by another zeta, as in the
+  burst HJB, with the running penalty phi q^2.
+
+The maker can cancel a side or post at the touch, joining with `join` shares
+ahead. A cancel or a post costs K ticks, a cancel and repost 2K. The value solves
+the quasi-variational inequality
+
+    max( L h - phi q^2 + q eps (lambda_b - lambda_s) - g,  M h - h ) = 0
+    M h(q, s_b, s_a) = max over (u_b, u_a) of h(q, u_b(s_b), u_a(s_a)) - K x messages
+
+in its long-run average form: h is relative to (q, off, off, 0, 0) and g is the
+gain per minute. The solver is the burst HJB's explicit scheme (Strang-split
+decay, Heun step on the jumps, cubic Lagrange interpolation for the Hawkes
+jumps) followed by the projection h = max(h, M h) after every step. The cost is
+additive over the two sides and the two moves commute, so the joint max over
+nine actions is two one-sided maxes in a row; that took the projection from 28
+ms to 5 ms a step. With costs that obey the triangle inequality (a cancel then a
+post never beats a cancel-and-repost), one projection per step is exact.
+
+Two details mattered more than expected. The policy has to be read from the
+continuation value before the projection, not from h: inside the intervention
+region h already equals the post-intervention value minus the cost, so comparing
+against h always says keep. And the bot has to tell the solver where a repost
+would land. The model says a new order joins `join` shares back, but in a deep
+book the real queue is often longer, so a bot that took the model's word cancelled
+and reposted on every event hoping for a better place (80,947 messages in one
+test session). `Solution.act` takes the real queue length as the repost slot, which
+ended that. A third bug was in the bots, not the model: `ctx.bid` is the best bid
+of the others, so an order left alone at the top looked stale and was cancelled.
+Fixing it brought the fitted cancel rate to 0.70 to 0.72 in all four worlds below,
+the CST input is 0.71, and cut the fitted away rate about fivefold.
+
+`solve(m, policy=...)` evaluates a fixed decision table instead of optimizing.
+That gives the chaser's value (join the touch, cancel and rejoin as soon as the
+order is stale, stop at the inventory limit) and, with phi set to 0, the expected
+P&L of any policy, which is the number the simulator can be compared with. The
+phi-penalized gain is not: holding 2.4 lots on average costs the chaser 300 to
+600 ticks a session in the objective and nothing in P&L.
+
+Checks (`tests/test_impulse.py`):
+
+- One resting ask, phi 0, no excitation, messages too dear to send: the value of
+  the ask at a shares ahead is half x P(fill before the touch leaves), with
+  P(a) = (lambda + theta a) / (lambda + theta a + rho) P(a - 1). The solver
+  matches the recursion to 1e-9.
+- Stationary identity by simulation: 20,000 paths of the model's own chain under
+  the solver's policy for 30 minutes, total reward against g T + h(start) - E
+  h(end). Symmetric Hawkes 1.797 against 1.781 (se 0.015), lopsided Hawkes 2.961
+  against 2.941 (0.017).
+- The chaser table under the same identity: 4.419 against 4.354 (se 0.026) at the
+  default step, 4.383 at half the step and 4.398 at a quarter. The gap halves
+  with the step, so it is the one-step lag of projecting after each step, not
+  the model.
+- Evaluating the optimal policy's own table reproduces its gain to 1e-3.
+- The mirror h(q, s_b, s_a, x, y) = h(-q, s_a, s_b, y, x), free messages make a
+  stale order worth exactly as much as no order, the projection is idempotent,
+  dearer messages give a lower gain, and in the simulator a bot that cannot
+  afford a message sends none, stays inside its limit, and sends fewer messages
+  as the cost rises.
+
+`examples/impulse_mm.py` builds four worlds from the CST book with Hawkes market
+orders: thin (the measured CST rates, a touch of about 3 shares) or deep (limit
+order rates tripled, 6 to 7 shares ahead when joining), and hot (branching 0.6
+own, 0.1 cross, radius 0.71) or calm (0.2 and 0.05). Per world it fits the
+Hawkes model with the decay pinned, eps as the Kyle slope on 10-second bins, and
+the queue rates (theta, away, drag by Poisson MLE, `impulse.away_fit`), join and
+zeta from 24 sessions of the chaser. Then it solves the impulse model at four
+message costs, a version with the Hawkes state switched off, and the chaser, and
+plays each bot for 200 sessions of 390 minutes on separate seeds. On 16
+workers that is about 30 minutes of solves, 40 of sessions and 17 of policy
+evaluations; every stage is cached in data/impulse/.
+
+```
+world      bot               obj   model        sim net   gross   msgs  fills
+thin hot   impulse 0         3.0     5.9     0.9 ( 1.2)     0.9   2411     40
+thin hot   impulse 0.02      0.8     1.8    -0.4 ( 1.2)     2.6    149     26
+thin hot   impulse flat     55.3     6.8   -50.3 ( 1.9)   -41.1    463    187
+thin hot   chase          -606.1    -9.7   -98.6 ( 6.6)   -98.6    539    285
+thin calm  impulse 0        33.5    65.5    28.5 ( 1.1)    28.5   1154    248
+thin calm  impulse 0.02     25.4    57.3    17.8 ( 1.1)    27.6    490    245
+thin calm  chase          -412.2    85.8    56.1 ( 3.3)    56.1    543    339
+deep hot   impulse 0        31.3    60.8    59.6 ( 0.5)    59.6    730    153
+deep hot   impulse 0.02     25.2    53.5    53.0 ( 0.5)    57.8    244    148
+deep hot   impulse 0.1      10.3    39.3    36.3 ( 0.5)    56.7    204    151
+deep hot   impulse flat     68.2    55.3    54.7 ( 0.5)    61.4    336    161
+deep hot   chase          -414.2    77.2    71.1 ( 1.2)    71.1    255    210
+deep calm  impulse 0        70.6    98.2    94.4 ( 0.4)    94.4    669    197
+deep calm  impulse 0.02     64.7    92.4    88.8 ( 0.3)    94.3    277    197
+deep calm  impulse 0.05     57.5    81.9    79.5 ( 0.3)    89.5    199    187
+deep calm  chase          -314.0   113.4   113.1 ( 0.6)   113.1    243    236
+```
+
+Ticks per session. obj is the phi-penalized gain times 390, model the same
+policy's expected P&L, sim net the simulated P&L minus the model's message cost
+(standard error in brackets), gross before message costs. The full table with
+every cost is printed by the script.
+
+![Model against simulator, P&L against messages, the ask decision map](docs/impulse_mm.png)
+
+What it says:
+
+- In the deep books the model is right. Every impulse bot and the chaser land
+  within 0.3 to 6.1 ticks of the model's expected P&L, on both the calm and the hot
+  flow (left panel). The queue part of the model (theta, the join position, a
+  touch that rarely leaves) is enough when the touch is 6 or 7 shares.
+- In the thin books it is not. The model expects 45 to 86 ticks in the calm world
+  and gets 3 to 56; in the hot world the chaser is expected to lose 9.7 and
+  loses 98.6. Where the touch is 3 shares a fill usually empties the level, and
+  the model has one way for the mid to move against a fill (eps per order plus
+  zeta per fill, both fitted at 10 seconds). I have not pinned down which part
+  of the thin-book dynamics it is missing.
+- Message cost buys a large cut in traffic for almost nothing. In the deep calm
+  book a cost of 0.02 ticks per message takes the bot from 669 messages a session
+  to 277 and moves gross P&L by -0.1 (2 se 1.0); in the deep hot book 730 to 244
+  for -1.8 (1.3). The bot stops chasing stale orders while flow is busy and stops
+  reposting for a slightly better place; the right panel shows the deep hot map,
+  where the front-of-queue ask is sent to the back (blue) at moderate buy
+  excitation and pulled (orange) above 6.5 per minute, and a stale ask is
+  reposted only while buy excitation is under 6.5.
+- The Hawkes state is worth 42 ticks a session in the thin hot book (the version
+  solved without it loses 41.1 gross against +0.9, 2 se 4.5) and nothing in the
+  deep hot one (+1.8, 1.4). The flat-solved bot is also the worst model miss:
+  its policy is expected to make 6.8 in the true hot model and loses 50.
+- The chaser makes more gross P&L in three worlds (11.5 to 27.6 ticks more than
+  the cost-0 impulse bot, paired) and holds 2.3 to 2.5 lots on average at its
+  fills against 0.5.
+  Per session its mean over standard deviation is 14.2 in the deep calm book
+  against 20.0 for the impulse bot at cost 0.02, and 4.0 against 8.8 in the deep
+  hot one; in the thin hot book it loses 98.6 with a standard deviation of 93.
+
+Next for this part: find the thin-book term (the queue behind the order and a
+level that empties on the fill are the first candidates), a warm start for the
+solves (24 of them take 30 minutes), and the same bot on the ITCH replay, where
+queues are hundreds of shares and prints have sizes.
+
 ## P&L attribution
 
 `attribution.attribute(fills, tape, horizon, end)` splits a session's P&L
