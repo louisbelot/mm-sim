@@ -8,7 +8,7 @@ from scipy.integrate import solve_ivp
 from mmsim import glft
 from mmsim.book import Side
 from mmsim.bots import BurstCentre, BurstQuoter
-from mmsim.burst import Model, solve
+from mmsim.burst import Model, fill_fit, solve
 from mmsim.flow import CSTParams, HawkesFlow
 from mmsim.hawkes import Hawkes
 from mmsim.sim import Print, Simulator
@@ -196,3 +196,18 @@ def test_quoter_runs_in_a_hawkes_book(hot):
     assert ctx.account.fills
     assert abs(ctx.position) <= 3
 
+
+def test_fill_fit_two_depths():
+    c, k = fill_fit([0.5, 1.5], [40, 4], [100, 100])
+    assert k == pytest.approx(math.log(10))
+    assert c * math.exp(-k * 0.5) == pytest.approx(0.4)
+
+
+def test_fill_fit_recovers_poisson_counts():
+    rng = np.random.default_rng(3)
+    d = np.array([0.5, 1.0, 1.5, 2.5])
+    n = np.array([4000, 2500, 6000, 9000])
+    f = rng.poisson(n * 0.8 * np.exp(-2.5 * d))
+    c, k = fill_fit(d, f, n)
+    assert k == pytest.approx(2.5, abs=0.1)
+    assert c == pytest.approx(0.8, rel=0.06)
