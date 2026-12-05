@@ -422,3 +422,52 @@ def test_reopening_cross_is_one_price_and_leaves_no_cross(seed):
     mb = sum(q for p, q in bids if p is None)
     ms = sum(q for p, q in asks if p is None)
     assert unfilled == max(mb - want.qty, 0) + max(ms - want.qty, 0)
+
+
+def test_unfilled_held_order_is_cancelled_for_its_owner():
+    class Dumper(Agent):
+        sizes = [40, 500]
+
+        def on_start(self, ctx):
+            ctx.set_timer(1.0)
+
+        def on_timer(self, ctx):
+            ctx.submit(Side.SELL, 0, self.sizes.pop(0), kind=OrderType.MARKET)
+            if self.sizes:
+                ctx.set_timer(0.2)
+
+    sim = Simulator(
+        ZeroIntelligence(SKY),
+        [Dumper()],
+        seed=1,
+        book=lambda: Guard(Rule(trip=3, pause=1.0, auction=True, extensions=0)),
+    )
+    sim.book.clock = lambda: sim.t
+    sim.seed(10_000, 10_001)
+    sim.warm_up(5.0)
+    sim.run(5.0)
+    ctx = sim.contexts[0]
+    assert sim.book.crosses
+    assert ctx.orders == {} and sim._agent_orders == {}
+    assert -ctx.position < 540
+
+
+def test_flow_order_left_at_the_reopen_is_nobody_elses():
+    class Late(Agent):
+        def on_start(self, ctx):
+            ctx.set_timer(2.5)
+
+        def on_timer(self, ctx):
+            ctx.submit(Side.BUY, 1, 1)
+
+    script = [
+        (0.1, limit(Side.BUY, 98, 2)),
+        (1.0, market(Side.SELL, 6)),
+        (1.5, market(Side.SELL, 50)),
+    ]
+    rule = Rule(trip=1, pause=1.0, auction=True, extensions=0)
+    sim = make(script, Late(), book=lambda: Guard(rule))
+    sim.book.clock = lambda: sim.t
+    sim.run(5.0)
+    assert sim.book.crosses == [(2.0, 98, 1)]
+    assert [o.price for o in sim.contexts[0].orders.values()] == [1]

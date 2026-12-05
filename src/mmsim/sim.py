@@ -374,6 +374,10 @@ class Simulator:
                     self._fill(maker, e.maker, e.side.opposite, e, taker)
                 if taker is not None:
                     self._fill(taker, e.id, e.side, e, maker)
+            elif e.type == EventType.CANCELED:
+                r = self._agent_orders.get(e.id)
+                if r is not None:
+                    self._book_event(r.ctx, e)
             elif sender is not None:
                 self._book_event(sender, e)
         self.tape.record(self.t, self.book.mid())
