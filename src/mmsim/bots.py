@@ -5,7 +5,7 @@ from typing import Protocol
 
 import numpy as np
 
-from . import alpha, avellaneda, burst, glft
+from . import alpha, avellaneda, burst, glft, impulse
 from .accounting import Fill
 from .book import Book, Side
 from .detect import Filter
@@ -402,6 +402,72 @@ class BurstQuoter(Quoter):
         bid = None if math.isnan(db) else min(math.floor(mid - db), ctx.ask - 1)
         ask = None if math.isnan(da) else max(math.ceil(mid + da), ctx.bid + 1)
         return bid, ask
+
+
+class ImpulseQuoter(Agent):
+    def __init__(self, sol: impulse.Solution, *, size: int = 1) -> None:
+        self.sol = sol
+        self.size = size
+        self.tracker = Tracker(sol.model.hawkes)
+        self._oids: dict[Side, int | None] = {Side.BUY: None, Side.SELL: None}
+
+    def on_start(self, ctx: Context) -> None:
+        self.decide(ctx)
+
+    def on_book(self, ctx: Context) -> None:
+        self.decide(ctx)
+
+    def on_fill(self, ctx: Context, fill: Fill) -> None:
+        self.decide(ctx)
+
+    def on_trade(self, ctx: Context, p: Print) -> None:
+        self.tracker.update(p.t, p.side)
+
+    def slot(self, ctx: Context, side: Side) -> int:
+        m = self.sol.model
+        oid = self._oids[side]
+        o = ctx.orders.get(oid)
+        if o is None or o.canceling:
+            return m.off
+        if not o.acked:
+            return m.join
+        if o.price != ctx.book.best(side):
+            return m.back
+        return min(ctx.ahead(oid), m.depth - 1)
+
+    def queue(self, ctx: Context, side: Side) -> int:
+        lvl = ctx.book.depth(side, 1)
+        qty = lvl[0][1] if lvl else 0
+        o = ctx.orders.get(self._oids[side])
+        if o is not None and o.acked and o.price == ctx.book.best(side):
+            qty -= o.qty
+        return min(qty, self.sol.model.depth - 1)
+
+    def decide(self, ctx: Context) -> None:
+        if ctx.bid is None or ctx.ask is None:
+            return
+        m = self.sol.model
+        q = round(ctx.position / self.size)
+        sb, sa = self.slot(ctx, Side.BUY), self.slot(ctx, Side.SELL)
+        x, y = self.tracker.intensity(ctx.t) - m.hawkes.mu
+        jb, ja = self.queue(ctx, Side.BUY), self.queue(ctx, Side.SELL)
+        ub, ua = self.sol.act(min(max(q, -m.Q), m.Q), sb, sa, x, y, jb, ja)
+        if q >= m.Q:
+            ub = impulse.CANCEL
+        if q <= -m.Q:
+            ua = impulse.CANCEL
+        self._apply(ctx, Side.BUY, ub, ctx.bid)
+        self._apply(ctx, Side.SELL, ua, ctx.ask)
+
+    def _apply(self, ctx: Context, side: Side, u: int, px: int) -> None:
+        if u == impulse.KEEP:
+            return
+        oid = self._oids[side]
+        if oid in ctx.orders:
+            ctx.cancel(oid)
+        self._oids[side] = None
+        if u == impulse.POST:
+            self._oids[side] = ctx.submit(side, px, self.size, post_only=True)
 
 
 class AlphaTouch(Quoter):
