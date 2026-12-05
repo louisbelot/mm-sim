@@ -54,6 +54,7 @@ def paths(m, T, depths, q0, x0, y0, n=200_000, seed=0):
         q[k] += hit.astype(int) - lifted
         w[k] += lifted * depths[1] + hit * depths[0]
         w[k] += m.eps * q[k] * (buy.astype(int) - sell)
+        w[k] += m.zeta * q[k] * (lifted.astype(int) - hit)
         x[k] += buy * a[0, 0] + sell * a[0, 1]
         y[k] += buy * a[1, 0] + sell * a[1, 1]
     return w
@@ -98,6 +99,23 @@ def test_fixed_quotes_match_monte_carlo():
         w = paths(m, 2.0, depths, q0, x0, y0, seed=q0 + 7)
         se = w.std() / math.sqrt(len(w))
         assert abs(sol.value(q0, x0, y0) - w.mean()) < 3 * se + 0.005
+
+
+def test_fill_jump_matches_monte_carlo():
+    m = Model(A, K, PHI, Q, HOT, eps=0.1, zeta=0.3, n=41)
+    depths = (0.6, 0.4)
+    sol = solve(m, T=2.0, policy=depths)
+    for q0, x0, y0 in ((3, 0.0, 0.0), (-2, 4.0, 12.0)):
+        w = paths(m, 2.0, depths, q0, x0, y0, seed=q0 + 11)
+        se = w.std() / math.sqrt(len(w))
+        assert abs(sol.value(q0, x0, y0) - w.mean()) < 3 * se + 0.005
+
+
+def test_fill_jump_widens_the_flat_book():
+    base = solve(Model(A, K, PHI, Q, HOT, eps=0.1, n=21))
+    sol = solve(Model(A, K, PHI, Q, HOT, eps=0.1, zeta=0.2, n=21))
+    assert sol.ask[Q, 0, 0] > base.ask[Q, 0, 0] + 0.1
+    np.testing.assert_allclose(sol.ask[1:], sol.bid[:-1][::-1].transpose(0, 2, 1), atol=1e-9)
 
 
 def test_optimal_quotes_beat_fixed_ones():
@@ -177,3 +195,4 @@ def test_quoter_runs_in_a_hawkes_book(hot):
     ctx = sim.contexts[0]
     assert ctx.account.fills
     assert abs(ctx.position) <= 3
+
