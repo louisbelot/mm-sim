@@ -3849,3 +3849,97 @@ Design notes:
 Next: a depth chain that remembers queue position after a pull (the touch
 model rejoins at the back), the intraday clock in the agent calibration, and
 the renewal forecast as a sub-second signal for the quoters.
+
+## 2026-12-04: a market-making HJB with the Hawkes excitation as state
+
+Built:
+
+- `burst.Model` and `burst.solve`: a risk-neutral market maker with running
+  penalty phi q^2 on the state (q, x, y), x and y the excess intensities of
+  market buys and sells under a two-sided Hawkes model with one decay. Each
+  market order kicks the excitation, moves the mid by eps and fills the quote
+  on its side with probability (A / lambda_bar) exp(-k d), floored at one
+  (depth at least ln(A / lambda_bar) / k). Optimal depth D + 1/k with
+  D = eps + h(q, z+) - h(q -/+ 1, z+), evaluated at the post-jump excitation.
+  `solve(T)` gives the finite-horizon value from h = 0, `solve()` the
+  stationary tables (normalized at q = 0, z = 0, stopped when the depths move
+  less than 1e-6 over a minute), `policy=` evaluates fixed depths.
+- Numerics: Strang splitting. The decay is semi-Lagrangian along the exact
+  characteristic z exp(-beta dt / 2) with cubic Lagrange interpolation on a
+  power-2 grid; jumps and fills take a Heun step. dt = cfl / (sum mu + 2 top),
+  so the explicit part stays monotone. Jumps past the grid top clamp.
+- `burst.Solution`: bilinear `rows(x, y)` over inventories, `value`, `centre`.
+- `bots.BurstCentre` (a Signal: tracks prints with a Hawkes `Tracker`, reads
+  the excitation as intensity minus mu, leans by the HJB's zero-inventory
+  centre) and `bots.BurstQuoter` (quotes the HJB rows at the tracked state).
+- `examples/burst_quotes.py`: pinned-decay fit, both HJB solves, 600 sessions
+  each for GLFT without lean, the 1x price shift, GLFT at gamma 5, the HJB with
+  the flow flattened to its mean, the HJB, and GLFT rows around the HJB centre.
+
+Checks:
+
+- Quiet flow, eps 0, no floor: the stationary depths minus 1/k equal GLFT's
+  minus its base for the GLFT model with the same linear system
+  (sigma^2 = 2 phi / gamma, A scaled so eta = A/e), to 1e-6.
+- A buy intensity decaying from 10 per minute with no new bursts against
+  `solve_ivp` on the linear system along the path (in 0.25-minute pieces,
+  renormalized), within 1e-3 ticks on every row.
+- Fixed depths (0.5 bid, 0.7 ask) for 2 minutes from (0, 0, 0), (2, 10, 0) and
+  (-1, 2.5, 22.5) against 200,000 thinning paths: -0.1616 / 0.2730 / -2.6978
+  against -0.1625 (se 0.0036) / 0.2684 (0.0084) / -2.7011 (0.0165).
+- Optimal values dominate two fixed policies and the optimal bid moved 0.1
+  ticks out, at every state; mirror to 1e-9; centre strictly increasing in the
+  buy excitation; fill probability at most one under a lopsided Hawkes model;
+  a model with two decays is refused.
+- `BurstCentre` state after three scripted buys equals the tracker by hand;
+  `BurstQuoter` raises its quotes after buying prints, drops the bid at the
+  inventory limit and runs in a Hawkes book.
+
+Results (`examples/burst_quotes.py`, 3,600 sessions, about 6.5 minutes):
+
+- Fit: free decays 5.08 to 8.26 per minute, pinned at 5.44; mu 0.243 / 0.269,
+  own 3.26 / 3.27, cross 0.62 / 0.61. kappa 0.257, used as eps.
+- P&L in ticks per session (se): no lean -62.1 (3.2), shift 1x -31.3 (2.6),
+  GLFT gamma 5 -87.4 (2.7), HJB without excitation +16.8 (1.9), HJB +33.2
+  (1.7), GLFT rows with the HJB centre -38.3 (2.9). The first two match the
+  drift study to the decimal (same seeds).
+- HJB against the shift: spread 125.1 / 168.1, adverse -69.0 / -124.4,
+  inventory -22.9 / -75.1, fills 85 / 185, mean |q| 0.37 / 0.93, position per
+  tick of forecast -1.07 / -2.73.
+- Depths at the stationary excitation, q = 0: GLFT 0.41 / 0.41, HJB without
+  excitation 0.82 / 0.76, HJB 1.32 / 1.23. At a forecast of +0.73 the HJB at
+  q = 0 quotes -0.29 / +1.62 around the mid.
+
+Design notes:
+
+- The first version used GLFT's exponential utility, so it would reduce to
+  GLFT exactly. With the fill probability floored it diverged at |q| = 5: the
+  certainty-equivalent cost of holding there, gamma^2 sigma^2 q^2 / 2 = 1.125
+  per minute, grows faster than the 0.94 per minute rate of sells that get the
+  bot out, so E[exp(-gamma W)] is infinite. Without the floor it converges
+  only because GLFT may buy fills with probability above one, and the
+  explicit step then went unstable on finer grids (stiffness k lam e^(-kD)).
+  Cartea, Jaimungal and Ricci use the risk-neutral form with an inventory
+  penalty, which is well posed with the floor, so I switched.
+- The first Monte Carlo check failed by 8 se and got worse as dt shrank.
+  Linear interpolation at every step of a semi-Lagrangian scheme is first
+  order upwind in disguise, with a numerical diffusion that grows with the
+  number of steps. Cubic interpolation removed the grid dependence (41 and 81
+  points agree to 2e-4); the Heun step and Strang splitting removed the dt
+  dependence (cfl 0.5 and 0.1 agree to 3e-4).
+- Clamping at the grid top matters for states that start near it: the
+  (-1, 2.5, 22.5) value moves by 0.02 between top 40 and top 80. Sessions
+  rarely reach 40.
+- The HJB centre on GLFT rows does worse than the plain shift, the reverse of
+  the drift GLFT story. The table shape that pays here is the floor on the
+  side being hit plus a bid that chases a buying burst only once the bot is
+  long, not a uniform repricing.
+- The comparison flatters the HJB in one way: it is fitted to the same Hawkes
+  family that generates the flow. The mid moves in the book are not jumps of
+  eps per order, though; they come from queue depletion in the zero-intelligence
+  book, so the model is still misspecified where it matters for adverse
+  selection.
+
+Next: the HJB on ITCH flow (fit per symbol, replay with the depth floor and
+the same split by source), phi and the floor swept to see which one carries the
+no-excitation gain, and the intraday clock in the agent calibration.
