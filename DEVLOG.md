@@ -4119,3 +4119,90 @@ Design notes:
 Next: the thin-book term the model misses (the queue behind the order, a level
 that empties on the fill), warm-started solves, and the impulse bot on the ITCH
 replay with share-sized queues and sized prints.
+
+## 2026-12-05: a reopening auction for halts, and the volume feedback tested
+
+Built:
+
+- `auction.py`: `clearing` (Nasdaq-style halt cross: most shares paired, then
+  smallest imbalance, then nearest the reference, then the lower price; optional
+  collar), `pairs` (who trades with whom, walking both sides in priority order),
+  `extension` (extend the halt, and which way the collar moves).
+- `crash.Rule(auction=True, collar=, extend=5, extensions=6)`. During a halt the
+  guard holds orders that would cross the visible book, rests the rest, and lets
+  held orders be cancelled or modified. At the end of the halt: extend and widen
+  the collar by one band toward the imbalance if the free cross is outside the
+  collar or market orders would be left over, else cross at one price, rest
+  unfilled held limits, cancel unfilled market orders, and restart the reference
+  at the cross price. After six extensions it crosses with no collar.
+  `Guard.indicative()`, `Guard.held()`, `Guard.crosses`, `Guard.extensions`.
+- `Context.working(side)`. Stops, value traders, `Executor`, `Pov` and a maker's
+  inventory dump now subtract what they already have working. Without it they
+  resend the same shares on every wake-up during a halt.
+- The simulator routes a CANCELED event to the owner of the order (or drops it
+  if the order is not an agent's), instead of to the sender of the command.
+- `crash.even` (a fixed-clock seller built on `Executor`), `crash.run(clock=,
+  lag=)` for that seller and for maker entry latency; `Crash` gains shares
+  crossed, lowest cross, extensions and the seller's finishing time.
+- `examples/halt_auction.py` and `docs/halt_auction.png`.
+
+Design notes:
+
+- Held orders sit outside the price levels rather than in a crossed book. The
+  zero-intelligence flow prices its limits off the best bid and ask and indexes
+  cancel rates by distance from the touch, and both break on a crossed book.
+  Holding only what would trade keeps the visible book valid, and the cross
+  takes the union of the book and the held orders.
+- Priority in the cross: market orders first, then by price, and at one price
+  resting book orders ahead of held ones. A held order could have arrived before
+  a resting one at the same price (if the touch moved away in between); that
+  case is ignored.
+- In each pair the order with the larger id is the taker, so fees and the
+  maker/taker split follow arrival order.
+- The reopen is lazy like the pauses: the first command after the end time
+  triggers it, before the command itself is applied, so the book is the book at
+  the end time. Its prints and cancels go out ahead of that command's own
+  events. The first study run died with a KeyError: an unfilled market order
+  cancelled at the reopen was reported to whoever sent the triggering command.
+  The second died the same way with a background-flow order. Both are tests now.
+- Stops keep their retry timer armed while they still owe shares, even when the
+  shares are working; otherwise a held stop that the cross leaves unfilled is
+  never resent.
+- None of the shared-agent changes move the old results: the none, LULD and trip
+  rows reproduce the flash-crash table to the digit.
+
+Checks:
+
+- `clearing` against brute force over every price on 300 random books (market
+  orders, collars, empty sides); hand-worked books where the imbalance and then
+  the reference decide.
+- Guard: held orders leave the visible book alone; IOC and duplicate ids during a
+  halt; cancel and modify of held orders; reopen at one price with a clean
+  audit; a 20-share market sell against 8 bids extends twice (collar 95, then 92)
+  and crosses 8 at 90 with 12 cancelled; 60 random halts where cross volume is
+  min(D, S) at the price, the book audits clean and unfilled market shares are
+  max(mb - V, 0) + max(ms - V, 0).
+- Simulator: a crash session with the auction keeps every position equal to its
+  fills and every stop's sold plus working equal to its triggered shares.
+
+Results (300 sessions a cell, r = 0.45 unless stated):
+
+- LULD + auction: median drop 77.0 to 42.5, P(crash) 0.86 to 0.79, makers
+  -2735 to -497, but 55.8 minutes halted (8.39 extensions) and the seller sells
+  200 of 300. Trip + auction 79.5 to 56.2, makers -2926 to -834.
+- Crash probability by rate: the tipping point between 0.35 and 0.45 stays; at
+  0.5 and 0.6 the LULD auction gives 0.88 and 0.92 against 1.00.
+- Fixed clock vs POV across maker limits (clock over 34.1 minutes): POV 73.8 to
+  127 from limit 8 to none, clock 47.2 to 69.5. POV volume 949 to 1112 and its
+  finishing time 35.4 to 33.7 minutes. At limit 4 the clock is deeper (83.5 vs
+  53.0) because the POV seller slows to 38.8 minutes.
+- Entry latency instead of the cool-off: 12 ms 69.5, 60 ms 64.5, 300 ms 56.5,
+  1.2 s 53.5 (cool-off 83.5); no run hangs.
+- Kill switch: loss limit 160 to 10 ticks takes the median drop from 83.5 to
+  30.2, P(crash) 0.88 to 0.50, makers -4567 to -181, with 12.8 to 30.4 kills a
+  session.
+
+Next: why makers that keep stepping out (tight kill switch) beat no makers at
+all; a seller paced on the previous minute's volume as in Kirilenko et al.
+instead of cumulative volume; value buyers that read the indicative
+price during the halt.
