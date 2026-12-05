@@ -51,8 +51,12 @@ def make_bot(name):
 
 def session(args):
     name, seed = args
+    return play(make_bot(name), seed, _SHARED["model"], _SHARED["kappa"])
+
+
+def play(bot, seed, model, kappa):
     flow = HawkesFlow(SKY, HAWKES)
-    sim = Simulator(flow, [make_bot(name)], seed=seed)
+    sim = Simulator(flow, [bot], seed=seed)
     sim.seed(10_000, 10_001)
     sim.warm_up(30)
     t0 = sim.t
@@ -66,7 +70,7 @@ def session(args):
     ft = np.array([f.t for f in fills])
     dq = np.array([f.qty if f.side == Side.BUY else -f.qty for f in fills])
     q = np.concatenate([[0], np.cumsum(dq)])[np.searchsorted(ft, g, side="right")]
-    lam = leans(_SHARED["model"], _SHARED["kappa"], times, marks, g)
+    lam = leans(model, kappa, times, marks, g)
     return {
         "pnl": ctx.pnl(),
         "fills": len(fills),
