@@ -1256,7 +1256,8 @@ interpolation) and a Heun step for the jumps and fills. The first version had
 linear interpolation and a plain Euler step, and a fixed-quote value missed a
 Monte Carlo estimate by 8 standard errors; shrinking dt made it worse, which is
 the numerical diffusion of linear semi-Lagrangian steps. The stationary
-tables take about 9 s each. Checks:
+tables took about 9 s each with `einsum`; two batched matmuls per
+interpolation now do the same work 2.4 times faster per call. Checks:
 
 - quiet flow, no jumps, no floor: GLFT's quote rows (mapped constants) to 1e-6;
 - a decaying buy intensity with no new bursts against a `solve_ivp`
@@ -1308,6 +1309,118 @@ quote through the mid from two shares on. At +2 the HJB keeps its ask at the
 floor until the forecast passes 0.3 and moves its bid up 2.9 ticks over the
 same range. The study runs 3,600 sessions in
 about 6.5 minutes on 16 cores.
+
+### What the no-excitation HJB gains from
+
+The HJB without excitation differs from GLFT in three ways: eps is added to
+both depths, the fill probability is floored at one, and the inventory penalty
+is phi q^2 instead of exponential utility. `examples/burst_sweep.py` switches
+the first two on and off and moves phi from a quarter to four times
+gamma sigma^2 / 2, 300 sessions per cell on the same seeds:
+
+| no excitation | phi x0.25 | phi x1 | phi x4 |
+|---|---|---|---|
+| eps 0, no floor | -61.7 (5.2) | -56.8 (4.2) | -69.9 (4.7) |
+| eps kappa, no floor | -15.4 (4.5) | -16.2 (3.9) | -30.0 (3.5) |
+| eps 0, floor | -8.1 (4.2) | +3.6 (3.0) | +23.3 (2.0) |
+| eps kappa, floor | +9.0 (3.8) | +19.6 (2.5) | +32.1 (1.6) |
+| with excitation, eps kappa, floor | +32.2 (3.2) | +36.2 (2.4) | +29.4 (1.6) |
+
+The eps 0, no floor, phi x1 cell is GLFT: same quotes after rounding and the
+same -56.8 to the decimal, which is the reduction the unit test checks, now
+seen in the simulator. From there the floor alone is worth 60 ticks and eps
+alone 41. The floor matters because of what it stops: without it the
+reducing side goes inside the mid from q = +2 on (-0.29 ticks at q = +3), the
+quote is clamped to one tick off the opposite touch, and those fills carry
+more adverse selection (-130.0 against -111.4 with the floor at phi x1). With the floor the bot cannot dump inventory that way, so holding
+inventory costs more in the value function and the accumulating side moves out
+instead: 4.6 ticks at q = -4 against GLFT's 1.1 (right panel).
+
+![P&L by ingredient, and ask depth by inventory](docs/burst_sweep.png)
+
+The phi direction flips with the floor. Without it a larger phi pushes the
+reducing quote further through the mid and loses more; with it a larger phi
+only widens the accumulating side, and P&L climbs to +32.1 at phi x4. That
+cell is within 4 ticks (2 se is about 6) of the best full HJB, so the
+excitation state is worth 23 ticks at a small phi, 17 at phi x1 and nothing at
+phi x4, where both quote so wide (2.4 ticks at q = 0 for the full one) that
+they fill 55 to 72 times a session. Most of what looked like the value of
+modelling bursts is a well-posed fill model plus a stiffer inventory penalty.
+
+### The burst HJB on the real tape
+
+`examples/burst_itch.py` fits the HJB per symbol on one half of the ITCH day
+and replays it on the other half, with 100-share lots and inventory up to 10
+lots, against the flat touch quoter. Every input comes from the tape:
+
+- the two-sided Hawkes model on market orders with the decay pinned at 6 per
+  minute. A free fit locks onto sub-millisecond child prints (decays near
+  2.5e5 per minute on CSCO) that no quote can react to, and the likelihood
+  keeps rising as the decay is pinned faster, so the decay is a choice: 10
+  seconds of memory, close to the simulated world's 5.4 per minute;
+- eps as a Kyle slope: mid change on net market-order count in 10-second
+  bins. The mean signed 1-second move after each print is three times larger
+  on CSCO (0.66 against 0.22 ticks) because clustered prints share one move;
+- zeta, the extra 1-second move after the touch quoter's own fills over the
+  move after an average print on the same side. `burst.Model.zeta` adds it as
+  a second mid jump on the orders that fill the bot, which changes the ask's
+  D to eps + zeta (1 - q) + h(q, z_b) - h(q - 1, z_b): a fill costs zeta more,
+  but the jump also marks up the q - 1 shares still held (checked against
+  Monte Carlo with the jump, 26 and 133 se away from the solver without it);
+- the fill curve c exp(-k d) from `burst.fill_fit` on lots filled per market
+  order by the touch quoter and by one quoting a tick back (with 0.5 added to
+  both counts, since the back quoter gets 0 to 3 lots per half on the
+  one-tick names and k would otherwise be infinite);
+- the excitation grid up to the 99.9% quantile of the fitted excess intensity.
+
+| symbol, half | rate/min | branching | eps | zeta | k | floor | ask at q = 0 |
+|---|---|---|---|---|---|---|---|
+| CSCO am | 7.25 | 0.836 | 0.222 | 0.068 | 6.47 | 0.370 | 0.738 |
+| INTC am | 13.31 | 0.872 | 0.171 | 0.065 | 6.09 | 0.351 | 0.626 |
+| CMCSA am | 6.96 | 0.793 | 0.230 | 0.059 | 6.13 | 0.399 | 0.955 |
+| MSFT am | 31.96 | 0.874 | 0.282 | 0.042 | 4.66 | 0.287 | 0.738 |
+| AAPL am | 63.29 | 0.919 | 0.415 | 0.231 | 2.99 | 0.363 | 4.574 |
+| QQQ am | 23.59 | 0.863 | 0.299 | -0.015 | 5.47 | 0.347 | 1.282 |
+
+(depths in ticks from the mid; the afternoon fits are in the script output.)
+On the one-tick names the touch sits 0.51 to 0.56 ticks from the mid, so an
+ask depth of 0.74 means the HJB rests one tick back at zero inventory and
+flat flow, and joins the touch when inventory or the excitation make a fill
+worth it. QQQ is the one name where the bot's fills are followed by a smaller
+move than the average print (zeta below zero in both halves).
+
+Twelve 30-minute sessions per bot, dollars per session, parameters from the
+other half; "flat" is the same HJB with the excitation removed, "no zeta" the
+full one with zeta = 0:
+
+| symbol | touch | flat | no zeta | hjb phi 0.02 | hjb phi 0.1 | hjb phi 0.5 | hjb 0.1 - touch (2 se) |
+|---|---|---|---|---|---|---|---|
+| CSCO | -13.5 | -12.2 | +2.0 | +13.8 | +4.6 | +1.7 | +18.1 (26.8) |
+| INTC | -53.0 | -45.5 | -26.2 | -27.6 | -25.5 | -21.8 | +27.5 (22.1) |
+| CMCSA | +15.6 | -8.2 | -8.2 | -0.3 | -6.8 | -4.3 | -22.4 (14.0) |
+| MSFT | -170.2 | -49.0 | +15.9 | +15.1 | +21.1 | +4.3 | +191.3 (214.2) |
+| AAPL | -278.8 | -114.0 | -95.0 | -61.9 | -74.1 | -167.4 | +204.7 (398.4) |
+| QQQ | -118.9 | -47.8 | +18.2 | +13.1 | +16.8 | -6.0 | +135.7 (160.1) |
+
+![HJB against the touch quoter on six symbols](docs/burst_itch.png)
+
+The HJB is ahead of the touch quoter on five of six symbols, but with twelve
+sessions only INTC clears two standard errors, and CMCSA goes the other way:
+the touch quoter made money there and the HJB, trading 57% of its volume from
+a tick back, gave most of that up. What the HJB does reliably is trade less:
+32% of the touch quoter's shares on CSCO, 64 to 71% on INTC and AAPL, and its adverse term per share falls on four of six (CSCO -0.73 to
+-0.49 ticks, MSFT -0.75 to -0.41, AAPL -2.17 to -1.31). The excitation state is
+the part that does this: the flat HJB trades 59 to 90% of the touch quoter's
+volume and keeps most of its adverse selection, and the full one beats it by
+1.5 to 70 dollars a session (INTC +20.0, 2 se 12.7; CSCO +16.8, 2 se 15.9).
+zeta adds little (CSCO +2.6, 2 se 2.3; nothing significant elsewhere), and phi
+has no consistent best value.
+
+Back in the simulated world the excitation was the smallest ingredient and the
+floor the largest. On the tape it is the other way round, for a reason that
+shows up in the calibration: with one-tick spreads the floor sits just inside
+the touch, so it changes nothing about where the bot can quote, while 10-second bursts with branching above 0.8
+are what tell the bot when a tick back is the better place to be.
 
 ## P&L attribution
 
