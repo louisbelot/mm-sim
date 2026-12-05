@@ -5,7 +5,7 @@ import pytest
 from scripted import limit, make, market
 
 from mmsim.book import Book, EventType, OrderType, Reason, Side, Tif
-from mmsim.crash import Guard, Maker, Rule, Stops, Value, session
+from mmsim.crash import Guard, Maker, Rule, Stops, Value, even, run, session
 from mmsim.execution import Executor
 from mmsim.flow import CSTParams, ZeroIntelligence
 from mmsim.sim import Agent, Simulator
@@ -422,6 +422,37 @@ def test_reopening_cross_is_one_price_and_leaves_no_cross(seed):
     mb = sum(q for p, q in bids if p is None)
     ms = sum(q for p, q in asks if p is None)
     assert unfilled == max(mb - want.qty, 0) + max(ms - want.qty, 0)
+
+
+def test_auction_session_keeps_every_book_consistent():
+    r = run(
+        2,
+        Rule(band=6, limit=0.25, auction=True, extensions=2),
+        flow=lambda: ZeroIntelligence(SKY),
+        makers=lambda: [Maker(1, 2, 0.1, 8, 8, 4, cool=1.0) for _ in range(3)],
+        value=lambda s: [Value(3.0, 0.5, 10, s * 10 + i) for i in range(2)],
+        qty=150,
+        rate=0.45,
+        stops=tuple((d, 2) for d in range(3, 40, 2)),
+        warm=5.0,
+        minutes=30.0,
+    )
+    g = r.guard
+    assert len(g.crosses) == 2
+    assert g.audit() == ""
+    for t, px, qty in g.crosses:
+        assert (t, px, qty) in g.trades
+    for ctx in r.sim.contexts:
+        signed = sum(f.qty if f.side == Side.BUY else -f.qty for f in ctx.account.fills)
+        assert signed == ctx.position
+        if isinstance(ctx.agent, Stops):
+            assert -ctx.position + ctx.working(Side.SELL) == ctx.agent.triggered
+
+
+def test_clock_seller_sells_evenly():
+    s = even(Side.SELL, 10, 2.0, 4.0, every=1.0)
+    assert list(s.times) == [2.0, 3.0, 4.0, 5.0]
+    assert list(s.done) == [3, 5, 8, 10]
 
 
 def test_unfilled_held_order_is_cancelled_for_its_owner():
