@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from mmsim.hawkes import Hawkes
-from mmsim.impulse import CANCEL, KEEP, POST, Model, project, solve
+from mmsim.impulse import CANCEL, KEEP, POST, Model, chase, project, solve, table
 
 QUIET = Hawkes.make([0.8, 0.5], np.zeros((2, 2)), 6.0)
 HOT = Hawkes.symmetric(0.94, 0.6, 0.1, 6.0)
@@ -28,7 +28,19 @@ def small(hawkes, **kw):
     return Model(**(base | kw))
 
 
-def paths(sol, T, n=20_000, check=0.02, seed=0):
+def chaser(m):
+    def policy(q, sb, sa, x, y):
+        out = []
+        for s, room in ((sb, q < m.Q), (sa, q > -m.Q)):
+            u = np.where(s == m.back, CANCEL, KEEP)
+            out.append(np.where((s >= m.back) & room, POST, u))
+        return tuple(out)
+
+    return policy
+
+
+def paths(sol, T, n=20_000, check=0.02, seed=0, policy=None):
+    policy = policy or sol.choose
     m = sol.model
     rng = np.random.default_rng(seed)
     mu, a, A = m.hawkes.mu, m.hawkes.alpha, m.depth
@@ -43,7 +55,7 @@ def paths(sol, T, n=20_000, check=0.02, seed=0):
         due = t[k] >= nxt[k] - 1e-12
         if due.any():
             d = k[due]
-            ub, ua = sol.choose(q[d], sb[d], sa[d], x[d], y[d])
+            ub, ua = policy(q[d], sb[d], sa[d], x[d], y[d])
             for s, u in ((sb, ub), (sa, ua)):
                 on = s[d] != m.off
                 w[d] -= m.cost * ((u == CANCEL) & on) + m.cost * (u == POST) * (1 + on)
@@ -142,6 +154,24 @@ def test_stationary_value_by_simulation(hawkes):
     want = sol.gain * T + sol.value(0, m.off, m.off, 0.0, 0.0) - sol.value(*end).mean()
     se = w.std() / np.sqrt(len(w))
     assert abs(w.mean() - want) < 4 * se + 0.01 * abs(want)
+
+
+def test_chasing_value_by_simulation():
+    m = small(LOPSIDED, cost=0.02)
+    sol = solve(m, tol=1e-4, policy=chase(m))
+    T = 30.0
+    w, end = paths(sol, T, policy=chaser(m))
+    want = sol.gain * T + sol.value(0, m.off, m.off, 0.0, 0.0) - sol.value(*end).mean()
+    se = w.std() / np.sqrt(len(w))
+    assert abs(w.mean() - want) < 4 * se + 0.01 * abs(want)
+    assert sol.gain < solve(m, tol=1e-4).gain
+
+
+def test_evaluating_the_optimal_policy_gives_its_gain():
+    sol = solve(small(LOPSIDED), tol=1e-5)
+    again = solve(sol.model, tol=1e-5, policy=table(sol))
+    assert again.gain == pytest.approx(sol.gain, rel=1e-3)
+    np.testing.assert_allclose(again.h, sol.h, atol=1e-3)
 
 
 def test_policy_reads_the_continuation():
