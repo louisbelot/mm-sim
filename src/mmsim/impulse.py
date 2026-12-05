@@ -6,6 +6,7 @@ from functools import cached_property
 from itertools import product
 
 import numpy as np
+from scipy.optimize import minimize
 
 from .burst import _interp, _move
 from .hawkes import Hawkes
@@ -252,3 +253,16 @@ def chase(m: Model) -> tuple[np.ndarray, np.ndarray]:
         u = np.where(s == m.back, CANCEL, KEEP)
         out.append(np.where((s >= m.back) & room, POST, u))
     return out[0], out[1]
+
+
+def away_fit(lam: np.ndarray, exposure: float, area: float) -> tuple[float, float]:
+    lam = np.asarray(lam, dtype=float)
+
+    def nll(p: np.ndarray) -> tuple[float, np.ndarray]:
+        r = p[0] + p[1] * lam
+        g = np.array([exposure - (1 / r).sum(), area - (lam / r).sum()])
+        return float(p[0] * exposure + p[1] * area - np.log(r).sum()), g
+
+    p0 = np.full(2, len(lam) / (exposure + area))
+    res = minimize(nll, p0, jac=True, method="L-BFGS-B", bounds=[(1e-9, None)] * 2)
+    return float(res.x[0]), float(res.x[1])
