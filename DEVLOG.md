@@ -3943,3 +3943,98 @@ Design notes:
 Next: the HJB on ITCH flow (fit per symbol, replay with the depth floor and
 the same split by source), phi and the floor swept to see which one carries the
 no-excitation gain, and the intraday clock in the agent calibration.
+
+## 2026-12-04: what the burst HJB gains from, and the HJB on the real tape
+
+Built:
+
+- `burst.Model.zeta`: an extra mid jump when the market order fills the bot,
+  on top of the eps every order carries (fills come with worse post-fill
+  returns than the average print; Albers, Cucuringu, Howison and Shestopaloff
+  2025 call it the fill probability against post-fill return trade-off). The
+  fill term becomes p(d) (d - eps - zeta + q zeta) for the ask, so
+  D_b = eps + zeta (1 - q) + h(q, z_b) - h(q - 1, z_b) and the bid mirrors it
+  with zeta (1 + q).
+- `burst.fill_fit(depth, fills, orders)`: Poisson MLE of fills per market
+  order, c exp(-k d), from counts at several depths. The score equations
+  reduce to one equation in k (the order-weighted mean depth under
+  exp(-k d) equals the fill-weighted mean depth), solved with brentq.
+- `burst._move` as two batched matmuls instead of `einsum(optimize=True)`,
+  which plans the contraction on every call: 524 to 215 us per call on a
+  21 x 41 x 41 table, and a stationary CSCO solve from 81 s to 22 s.
+- `examples/burst_sweep.py`: the no-excitation HJB with eps on or off, the
+  floor on or off, phi at 0.25, 1 and 4 times gamma sigma^2 / 2, plus the full
+  HJB at the same three phi; 300 sessions per cell.
+- `examples/burst_itch.py`: the HJB fitted per symbol on one half of the ITCH
+  day and replayed on the other.
+
+Checks:
+
+- zeta against 200,000 thinning paths with the extra jump on fills, fixed
+  depths (0.6, 0.4) for 2 minutes: -2.4792 vs -2.4824 (se 0.0050) from q = 3,
+  -1.7849 vs -1.7847 (0.0095) from (q, x, y) = (-2, 4, 12). Without the zeta
+  term the solver gives -2.3531 and -0.5247, 26 and 133 se away, so the test
+  sees it. zeta keeps the mirror to 1e-9 and widens the flat book.
+- fill_fit: exact on two depths (40 and 4 fills per 100 orders gives
+  k = ln 10), and recovers c 0.8, k 2.5 from Poisson counts at four depths.
+- The matmul form agrees with the einsum to 6e-14 and gives the same CSCO ask
+  to every printed digit.
+- In the sweep, eps 0 with no floor at phi x1 reproduces GLFT's -56.8 to the
+  decimal on the same seeds.
+
+Results, simulated world (`examples/burst_sweep.py`, 5,100 sessions, about
+12.5 minutes):
+
+- No excitation, P&L in ticks per session at phi x0.25 / x1 / x4: eps 0 no
+  floor -61.7 / -56.8 / -69.9; eps kappa no floor -15.4 / -16.2 / -30.0; eps 0
+  floor -8.1 / +3.6 / +23.3; eps kappa floor +9.0 / +19.6 / +32.1. Full HJB
+  with eps and floor +32.2 / +36.2 / +29.4.
+- At phi x1 the floor alone is worth 60 ticks and eps alone 41. Without the
+  floor the reducing quote goes through the mid from q = +2 on; with it the
+  accumulating side widens instead (4.6 ticks at q = -4 against GLFT's 1.1).
+- A larger phi helps only with the floor. The flat HJB at phi x4 is within 4.1
+  ticks of the best full HJB (2 se about 5.8): the excitation is worth 23
+  ticks at phi x0.25, 17 at x1 and nothing at x4.
+
+Results, ITCH (`examples/burst_itch.py`, 6 symbols, 12 sessions per bot, fit
+on the other half, about 14 minutes):
+
+- Pinned decay 6 per minute; branching 0.73 to 0.92, Kyle eps 0.07 to 0.50
+  ticks per order (CSCO 0.22, where the per-print 1-second move is 0.66),
+  zeta 0.03 to 0.23 on the stocks and -0.02 / -0.11 on QQQ, k 3.0 to 7.0,
+  floors 0.29 to 0.40 ticks, inside the touch at 0.51 to 0.56.
+- Dollars per session, touch / hjb phi 0.1: CSCO -13.5 / +4.6, INTC -53.0 /
+  -25.5, CMCSA +15.6 / -6.8, MSFT -170.2 / +21.1, AAPL -278.8 / -74.1, QQQ
+  -118.9 / +16.8. Paired, only INTC clears 2 se (+27.5, 2 se 22.1); CMCSA
+  goes the other way (-22.4, 14.0).
+- Against the flat HJB the full one is +1.5 to +70.1, past 2 se on INTC (+20.0,
+  12.7) and CSCO (+16.8, 15.9). zeta adds +2.6 (2.3) on CSCO, nothing
+  significant elsewhere. No phi is best everywhere; 0.5 is worst on AAPL and
+  QQQ.
+
+Design notes:
+
+- The free Hawkes fit on ITCH prints puts self-excitation at 0.25 ms (decay
+  about 2.5e5 per minute on CSCO), and the pinned-decay likelihood keeps
+  rising from 3 to 300 per minute. The likelihood cannot pick the decay for a
+  quoter that reacts in seconds, so I pinned it at 6 per minute and said so.
+- The replay's Print stream matches the calibration's market orders (585
+  against 588 in one CSCO session, 346 sells in both), so the tracker in
+  the bot sees the events the model was fitted on.
+- The first eps was the mean signed 1-second move after each print, 0.66 ticks
+  on CSCO. Prints of one sweep share a single move, so that counts it several
+  times; the Kyle slope on 10-second bins gives 0.22.
+- One-tick names have almost no back fills (0 to 3.5 lots per half), so k is
+  set mostly by the 0.5 added to both counts. It only has to say that the back
+  level barely fills, which any k above 5 does.
+- At zero inventory and zero excess intensity the HJB ask on the one-tick
+  names is 0.48 to 0.96 ticks; all fits but INTC's afternoon (0.479) round
+  that to one tick back, so the bot rests there and comes to the touch on
+  inventory or excitation. That is where the volume cut comes from.
+- The two worlds disagree on which ingredient matters. In the simulator the
+  floor decides whether the bot quotes through the mid at large inventory. On the tape the floor sits inside the touch and the useful
+  decision is touch or one tick back, which is what the excitation informs.
+
+Next: more sessions per symbol (other ITCH days) to get the replay comparison
+past 2 se, the decay chosen out of sample instead of pinned by hand, and the
+intraday clock in the agent calibration.
