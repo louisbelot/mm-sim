@@ -12,9 +12,9 @@ from .accounting import Fill
 from .auction import Cross, clearing, extension, pairs
 from .book import Book, Event, EventType, Order, OrderType, Reason, Side, Tif
 from .bots import Quoter
-from .execution import Pov, shortfall
+from .execution import Executor, Pov, shortfall
 from .flow import ZeroIntelligence
-from .sim import Agent, Context, Print, Simulator
+from .sim import Agent, Context, Latency, Print, Simulator
 
 
 @dataclass(frozen=True)
@@ -468,13 +468,17 @@ class Crash:
     halted: float
     recover: float
     volume: int
+    crossed: int
+    cross: float
+    extended: int
+    done: float
 
 
 @dataclass
 class Run:
     sim: Simulator
     makers: list[Maker]
-    seller: Pov | None
+    seller: Pov | Executor | None
     t0: float
     arrival: float
     start: float
@@ -501,13 +505,15 @@ class Run:
         n = len(self.makers)
         ctxs = sim.contexts
         mark = float(sim.tape.at(sim.end))
-        sold, cost = 0, math.nan
+        sold, cost, done = 0, math.nan, math.nan
         if self.seller is not None:
             fills = ctxs[n].account.fills
             sold = sum(f.qty for f in fills)
             if sold:
                 cost = shortfall(fills, self.seller.arrival) / sold
+                done = fills[-1].t - t1
         pauses = [(a, b) for a, b in self.guard.pauses if b > self.t0]
+        crosses = [(p, q) for t, p, q in self.guard.crosses if t >= self.t0]
         return Crash(
             drop=arrival - low,
             dip=dip,
@@ -521,6 +527,10 @@ class Run:
             halted=sum(min(b, sim.end) - max(a, self.t0) for a, b in pauses),
             recover=recover,
             volume=sum(q for _, _, q in trades),
+            crossed=sum(q for _, q in crosses),
+            cross=arrival - min(p for p, _ in crosses) if crosses else math.nan,
+            extended=sum(1 for t, _, _ in self.guard.extensions if t >= self.t0),
+            done=done,
         )
 
 
@@ -538,22 +548,42 @@ def run(
     minutes: float = 60.0,
     start: float = 5.0,
     record: float | None = None,
+    clock: float | None = None,
+    lag: float = 0.0,
 ) -> Run:
     mm = list(makers())
-    seller = Pov(Side.SELL, qty, rate, start) if qty else None
+    seller = None
+    if qty and clock is None:
+        seller = Pov(Side.SELL, qty, rate, start)
+    elif qty:
+        seller = even(Side.SELL, qty, start, clock)
     agents: list[Agent] = [*mm]
     if seller is not None:
         agents.append(seller)
     if stops:
         agents.append(Stops(stops))
     agents.extend(value(seed))
-    sim = Simulator(flow(), agents, seed=seed, book=lambda: Guard(rule), record_every=record)
+    sim = Simulator(
+        flow(),
+        agents,
+        seed=seed,
+        book=lambda: Guard(rule),
+        record_every=record,
+        latency={m: Latency(entry=lag) for m in mm} if lag else None,
+    )
     sim.book.clock = lambda: sim.t
     sim.seed(10_000, 10_001)
     sim.warm_up(warm)
     t0, arrival = sim.t, sim.tape.mid[-1]
     sim.run(minutes)
     return Run(sim, mm, seller, t0, arrival, start)
+
+
+def even(side: Side, qty: int, start: float, minutes: float, every: float = 0.1) -> Executor:
+    n = max(1, round(minutes / every))
+    times = start + minutes * np.arange(n) / n
+    done = np.ceil(qty * np.arange(1, n + 1) / n).astype(int)
+    return Executor(side, times, done)
 
 
 def session(seed: int, rule: Rule, *, far: float = 20.0, near: float = 2.0, **kw) -> Crash:
