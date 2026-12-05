@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from mmsim.hawkes import Hawkes
-from mmsim.impulse import CANCEL, KEEP, POST, Model, chase, project, solve, table
+from mmsim.impulse import CANCEL, KEEP, POST, Model, away_fit, chase, project, solve, table
 
 QUIET = Hawkes.make([0.8, 0.5], np.zeros((2, 2)), 6.0)
 HOT = Hawkes.symmetric(0.94, 0.6, 0.1, 6.0)
@@ -187,3 +187,13 @@ def test_repost_uses_the_queue_it_would_join():
     last = m.depth - 1
     assert sol.act(0, m.off, last, 0.0, 0.0, ja=last)[1] == KEEP
     assert sol.act(0, m.off, last, 0.0, 0.0, ja=0)[1] == POST
+
+
+def test_away_fit_recovers_the_rates():
+    rng = np.random.default_rng(3)
+    lam = rng.gamma(2.0, 1.5, 200_000)
+    dt = 0.05
+    hits = np.repeat(lam, rng.poisson((0.4 + 0.25 * lam) * dt))
+    r0, r1 = away_fit(hits, dt * len(lam), dt * lam.sum())
+    assert r0 == pytest.approx(0.4, rel=0.08)
+    assert r1 == pytest.approx(0.25, rel=0.06)
