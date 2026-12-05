@@ -103,7 +103,7 @@ def _interp(grid: np.ndarray, pts: np.ndarray) -> np.ndarray:
 
 
 def _move(h: np.ndarray, Lx: np.ndarray, Ly: np.ndarray) -> np.ndarray:
-    return np.einsum("ij,qjk,lk->qil", Lx, h, Ly, optimize=True)
+    return Lx @ h @ Ly.T
 
 
 def solve(
