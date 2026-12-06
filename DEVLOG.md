@@ -4268,3 +4268,90 @@ Next: an inventory-dependent punishment that keeps the quotes equal (search
 over equal-quote penal codes on the clock, the harshest credible one in
 Abreu's sense), then deep RL makers on the continuous-depth game as in Cont
 and Xiong.
+
+## 2026-12-06: toxic fills in the hidden-regime world, PPO against the exact filter, and equal-quote penal codes
+
+Two pieces today. The hidden-regime market maker from 2026-11-16 now faces
+informed flow whose share depends on the regime, with PPO set against the
+exact Bayes quoter. Then the duopoly clock: a search for punishments that
+keep the quotes equal, so the clock can count them down.
+
+Toxic fills (`hidden.py`):
+
+- `World` takes `rho` (informed fraction per regime) and `eps` (jump size).
+  A fill is toxic with probability rho_s on each side independently; a toxic
+  bid fill drops the mid by eps after the trade, a toxic ask fill lifts it.
+  With rho or eps at zero every path is the old one, so the clean world is
+  unchanged (the 2026-11-16 numbers reproduce to the digits reported).
+- The filter runs on nine outcomes per step (none, clean, toxic on each
+  side). `outcomes` yields the jump with each outcome; the objective adds
+  eps * jump * (new inventory). The informed solver puts the same term into
+  the stage values: up - rho eps (q + 1), dn + rho eps (q - 1). A double fill
+  carries no expected jump, which is why robust.payoff needs no change.
+- `simulate` moves z by the jumps between the cash update and the filter
+  update, so marked P&L is x + q z with the new q; the Monte Carlo test
+  holds this to the exact values within 4 se.
+- `Env` is the hidden world as a gym-style episodic environment (time left,
+  q/Q, optional belief 2 pi - 1; 121 actions from 11 depths per side).
+  `learned` turns a `ppo.Policy` into a quoter for `simulate`, `snap` rounds
+  a plan to the same depth grid.
+
+Results (100,000 paths per quoter, A 140/40, k 1.5/0.75, rate 2):
+
+- Filter keeps 29.8% of the value of knowing the regime in the clean world,
+  47.8% when the busy regime is toxic, 50.2% when the thin one is, 52.9%
+  when only the jumps differ. The jumps are a second signal.
+- Probing (Bayes - ce): 0.034 clean, 0.059 and 0.072 in the toxic worlds,
+  0.007 +- 0.006 with jumps only (the toxic share per fill does not depend
+  on depth).
+- Longer horizons, thin-toxic, rate 0.25: kept 73.0% (T 0.5) to 82.7% (T 4),
+  probing 0.031 to 0.158, Bayes loss per unit time 1.01 to 0.60.
+- PPO, 3 seeds x (belief, no belief), 1,500 iterations x 32 episodes, 22
+  minutes each: 43.18 to 44.78, all below blind (46.30) and 3.5 to 5.1 below
+  Bayes (48.29). Bayes snapped to the 11-depth grid gets 48.12, so the grid
+  costs 0.19. The belief feature does not help (43.93 against 44.08 mean).
+  The run stages are cached in data/toxic_flow/ (the solves pickle is 205 MB).
+
+Equal-quote penal codes (`penal.py`):
+
+- A code is a symmetric table j(q1, q2) of bid depths in ticks; the ask is
+  j(-q1, -q2). `stick` makes it shared quotes for both makers. `score` runs
+  `trigger.clock` with the shared cartel as carrot and returns the worst
+  deviation gain, the summed positive gains and the restart value.
+- `search` is coordinate descent over the 66 free entries with a pmap for
+  the 16 candidate depths. First version ranked on the summed excess first;
+  it lowered the sum but let the worst gain rise (0.116 to 0.117 at L = 1),
+  so the ranking is now worst gain, then excess, then restart value.
+- One clock evaluation is 0.03 s without the lone repair and 0.15 s with it;
+  a sweep at L = 10 is about 30 s on 16 workers, more for longer clocks
+  (cached in data/penal_codes.pkl).
+
+Results (A 140, k 1.5, phi 0.5, Q 5, gamma 0.99, tick 0.1):
+
+- Worst gain by L: 0.0999 (1), 0.0945 (2), 0.0945 (3), 0.0718 (5),
+  0.0622 (10), 0.0648 (20); the tight war is 0.1158 at every L.
+- At L = 20 the cartel phase holds at every inventory; the binding
+  deviation is at stick step 19, q = (3, -1). The stick is the problem, not
+  the carrot. An equal-quote stick cannot aim at the deviator, which is what
+  Abreu's optimal codes rely on.
+- The best code is wide (up to 15 ticks) where a maker is long 3 or 4 and
+  mostly war-tight elsewhere. Three runs hit the 12-sweep cap, so these are
+  upper bounds on the best equal-quote code.
+
+Checks: toxic outcomes are a distribution and a martingale to 1e-15, the
+filter step equals hand-written Bayes for every hit/lift pair, jumps alone
+carry information, equal toxicity needs no belief, no switching reproduces
+the informed rows to 1e-9, Monte Carlo agrees with both solutions within
+4 se, the filter is calibrated, toxicity widens the flat quote. Env reward
+for a constant action matches `evaluate` within 4 se, `learned` equals the
+greedy policy, `snap` lands on the grid within half a step. For penal: the
+zero code is the war, sticks are equal and mirrored, bad tables are refused,
+score equals the clock's gain, the search is monotone and a converged search
+stays put.
+
+Next: a stick that knows who deviated. The streak clock forgets the
+deviator once the quotes are level again; a blame clock (deviator, steps)
+would let the stick be asymmetric, but the observable code cannot tell a
+rival undercut from one's own widening, so a maker could frame the rival.
+Then deep RL makers on the continuous-depth game (Cont and Xiong 2024) with
+the clock as an input.
