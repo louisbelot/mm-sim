@@ -6,6 +6,7 @@ import pytest
 from mmsim import duopoly as du
 from mmsim import learners as le
 from mmsim import memory as mem
+from mmsim.recall import recall, streak
 
 SMALL = du.Game(dt=0.01, A=40.0, k=1.5, Q=(3, 3), tick=0.2, reach=1.5, phi=0.5)
 GAMMA = 0.95
@@ -167,3 +168,91 @@ def test_decaying_rate_lone_learner(memory):
         qs = mem.profile(game, t1, t2) if memory else spread(le.quotes(game, t1, t2))
         V1, _ = mem.evaluate(game, gamma, qs, mem.code(*qs))
         assert V1[8, 3, 0] > 0.9 * opt
+
+
+LONG = [recall(2), streak(3)]
+
+
+@pytest.mark.parametrize("m", LONG)
+def test_long_memory_that_is_ignored_changes_nothing(m):
+    qs = spread(random_quotes(SMALL, np.random.default_rng(7)), m.size)
+    V1, V2 = mem.evaluate(SMALL, GAMMA, qs, m.follow(qs))
+    W1, W2 = le.value(SMALL, GAMMA, tuple(x[0] for x in qs))
+    assert np.abs(V1 - W1).max() < 1e-10 and np.abs(V2 - W2).max() < 1e-10
+
+
+@pytest.mark.parametrize("m", LONG)
+def test_long_improve_matches_enumeration(m):
+    qs = random_quotes(SMALL, np.random.default_rng(8), (m.size,))
+    V1, _ = mem.evaluate(SMALL, GAMMA, qs, m.follow(qs))
+    best, bid, ask = mem.improve(SMALL, GAMMA, V1, qs, m)
+    q1, _ = SMALL.grid()
+    Q1 = SMALL.Q[0]
+    d = du.depth(SMALL, np.arange(SMALL.J + 2))
+    shape = qs[0].shape
+    brute = np.full(shape, -np.inf)
+    for b in d:
+        for a in d:
+            b1 = np.broadcast_to(np.where(q1 < Q1, b, np.inf), shape)
+            a1 = np.broadcast_to(np.where(q1 > -Q1, a, np.inf), shape)
+            dev = (b1, a1, qs[2], qs[3])
+            P, r1, _ = mem.chain(SMALL, dev, m.follow(dev))
+            brute = np.maximum(brute, (r1 + GAMMA * (P @ V1.ravel())).reshape(shape))
+    assert np.abs(best - brute).max() < 1e-12
+    dev = (bid, ask, qs[2], qs[3])
+    P, r1, _ = mem.chain(SMALL, dev, m.follow(dev))
+    assert np.abs((r1 + GAMMA * (P @ V1.ravel())).reshape(shape) - best).max() < 1e-12
+
+
+@pytest.mark.parametrize("m", LONG)
+def test_nash_survives_long_memory(m):
+    nash = le.markov(SMALL, GAMMA)
+    qs = spread(nash.quotes, m.size)
+    V1, V2 = mem.evaluate(SMALL, GAMMA, qs, m.follow(qs))
+    g1, g2 = mem.deviation(SMALL, GAMMA, qs, V1, V2, m)
+    assert max(g1.max(), g2.max()) < 1e-9
+
+
+@pytest.mark.parametrize("who", [1, 2])
+def test_streak_reply_to_memoryless_rival(who):
+    game = replace(SMALL, share=0.3, Q=(3, 2))
+    m = streak(3)
+    qs = random_quotes(game, np.random.default_rng(10 + who))
+    B = mem.respond(game, GAMMA, spread(qs, m.size), who, m)
+    ref = le.respond(game, GAMMA, qs, who)[0]
+    assert np.abs(B - ref).max() < 1e-8
+
+
+def test_long_reply_mirrors():
+    m = recall(2)
+    qs = random_quotes(SMALL, np.random.default_rng(12), (m.size,))
+    other, flipped, turn = mem.mirror(SMALL, qs, mem=m)
+    assert np.array_equal(turn(flipped[2]), qs[0])
+    B2 = mem.respond(SMALL, GAMMA, qs, 2, m)
+    V2 = mem.evaluate(SMALL, GAMMA, qs, m.follow(qs))[1]
+    assert np.all(B2 >= V2 - 1e-9)
+
+
+def test_streak_learner_tables():
+    m = streak(4)
+    a = le.train(SMALL, GAMMA, 2000, runs=2, window=500, seed=3, memory=m, sync=True, tau=100)
+    b = le.train(SMALL, GAMMA, 2000, runs=2, window=500, seed=3, memory=m, sync=True, tau=100)
+    assert np.array_equal(a.table1, b.table1)
+    M = le.levels(SMALL).size
+    assert a.table1.shape == (2, 7, 12, M * M)
+    qs = mem.profile(SMALL, a.table1[0], a.table2[0], m)
+    assert all(x.shape == (12, 7, 7) for x in qs)
+    B2, _ = le.greedy(SMALL, a.table2[0])
+    assert np.array_equal(qs[2][:, 0, :], B2.T[m.swap])
+
+
+def test_lone_learner_with_long_memory():
+    game = replace(SMALL, Q=(3, 0))
+    gamma = 0.9
+    m = recall(2)
+    learned = le.train(game, gamma, 20_000, 4, 1.0, 3e-4, True, 5000, 1, m, tau=20)
+    opt = le.markov(game, gamma).V1[3, 0]
+    for t1, t2 in zip(learned.table1, learned.table2, strict=True):
+        qs = mem.profile(game, t1, t2, m)
+        V1, _ = mem.evaluate(game, gamma, qs, m.follow(qs))
+        assert V1[m.start, 3, 0] > 0.9 * opt

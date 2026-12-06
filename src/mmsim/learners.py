@@ -6,6 +6,7 @@ from typing import NamedTuple
 import numpy as np
 
 from .duopoly import Game, advance, depth, equilibrium, gains, joint, side
+from .recall import ONE, Memory
 
 
 class Stationary(NamedTuple):
@@ -177,10 +178,6 @@ def wins(d, rival, mine) -> np.ndarray:
     return np.isfinite(d) & ((d < rival) | ((d == rival) & mine))
 
 
-def digit(rival, own) -> np.ndarray:
-    return 1 + (rival > own).astype(np.int64) - (rival < own)
-
-
 def backup(bid, ask, rival_bid, rival_ask, buy, sell, r, mine, stay, up, down, cost, gamma):
     hit_b = buy & (r >= bid) & wins(bid, rival_bid, mine)
     hit_a = sell & (r >= ask) & wins(ask, rival_ask, mine)
@@ -207,14 +204,15 @@ def train(
     sync: bool = False,
     window: int = 10_000,
     seed: int = 0,
-    memory: bool = False,
+    memory: bool | Memory = False,
     tau: float | None = None,
 ) -> Learned:
+    mem = ONE if memory is True else (memory or None)
     rng = np.random.default_rng(seed)
     Q = np.array(game.Q)[:, None]
     d = levels(game)
     M = d.size
-    C = 9 if memory else 1
+    C = mem.size if mem is not None else 1
     idx = np.arange(runs)
     tables = [
         np.broadcast_to(prior(game, gamma, s), (runs, 2 * n + 1, C, M * M)).copy()
@@ -223,7 +221,7 @@ def train(
     tops = [t.max(axis=3) for t in tables]
     counts = [np.zeros(t.shape[: 3 if sync else 4]) for t in tables] if tau else None
     q = np.zeros((2, runs), dtype=np.int64)
-    c = np.full((2, runs), C // 2)
+    c = np.full((2, runs), mem.start if mem is not None else 0)
     a = game.A * game.dt
     pen = game.phi * game.dt
     windows = steps // window
@@ -256,9 +254,9 @@ def train(
             half[w] += np.where(both, (inside_b + inside_a) / 2, 0.0)
             seen += both
             ahead = np.zeros_like(c)
-            if memory:
-                ahead[0] = 3 * digit(bids[1], bids[0]) + digit(asks[1], asks[0])
-                ahead[1] = C - 1 - ahead[0]
+            if mem is not None:
+                ahead[0] = mem.nxt[c[0], mem.code(bids[0], asks[0], bids[1], asks[1])]
+                ahead[1] = mem.swap[ahead[0]]
             for i in (0, 1):
                 j = 1 - i
                 n = game.Q[i]
@@ -270,8 +268,9 @@ def train(
                 if sync:
                     db = np.where((q[i] < n)[:, None], grid_b, np.inf)
                     da = np.where((q[i] > -n)[:, None], grid_a, np.inf)
-                    if memory:
-                        nc = 3 * digit(bids[j][:, None], db) + digit(asks[j][:, None], da)
+                    if mem is not None:
+                        own = mem.code(db, da, bids[j][:, None], asks[j][:, None])
+                        nc = mem.nxt[c[i][:, None], own]
                     else:
                         nc = np.zeros((runs, M * M), dtype=np.int64)
                     nxt = [top[idx[:, None], x[:, None], nc] for x in moves]
@@ -299,7 +298,7 @@ def train(
             c = ahead
         half[w] /= np.maximum(seen, 1)
     rewards /= window
-    if not memory:
+    if mem is None:
         tables = [t[:, :, 0] for t in tables]
     return Learned(tables[0], tables[1], half, rewards[0], rewards[1])
 
