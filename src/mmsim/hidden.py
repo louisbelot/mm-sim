@@ -9,6 +9,7 @@ import numpy as np
 
 from . import regime
 from . import robust as r
+from .ppo import Policy
 
 OUTCOMES = ((0, 0), (1, 0), (0, 1), (1, 1))
 SIDES = ((0, 0), (1, 0), (1, 1))
@@ -398,3 +399,66 @@ def simulate(
     spread = np.divide(quoted, sides, out=np.full(paths, np.nan), where=sides > 0)
     return Run(reward, q, count, spread, *(hist or ()))
 
+
+DELTAS = np.linspace(0.25, 2.75, 11)
+
+
+class Env:
+    def __init__(self, w: World, belief: bool = True, deltas: np.ndarray = DELTAS) -> None:
+        self.w = w
+        self.belief = belief
+        self.deltas = deltas
+
+    def reset(self, *, seed: int | None = None) -> tuple[np.ndarray, dict]:
+        self.rng = np.random.default_rng(seed)
+        self.s = int(self.rng.random() < self.w.pi0)
+        self.pi = self.w.pi0
+        self.n, self.q, self.x, self.z = 0, 0, 0.0, 100.0
+        return self.obs(), {}
+
+    def obs(self) -> np.ndarray:
+        o = [1 - self.n / self.w.N, self.q / self.w.Q]
+        return np.array(o + [2 * self.pi - 1] if self.belief else o)
+
+    def step(self, action: int) -> tuple[np.ndarray, float, bool, bool, dict]:
+        w, rng, s = self.w, self.rng, self.s
+        i, j = divmod(action, len(self.deltas))
+        db, da = self.deltas[i], self.deltas[j]
+        top, bot = self.q == w.Q, self.q == -w.Q
+        a = w.A[s] * w.dt
+        bought = int(not top and rng.random() < a * np.exp(-w.k[s] * db))
+        sold = int(not bot and rng.random() < a * np.exp(-w.k[s] * da))
+        hit = int(bought and w.toxic and rng.random() < w.rho[s])
+        lifted = int(sold and w.toxic and rng.random() < w.rho[s])
+        before = self.x + self.q * self.z
+        self.x += sold * (self.z + da) - bought * (self.z - db)
+        self.q += bought - sold
+        self.z += w.eps * (lifted - hit) + w.sigma * np.sqrt(w.dt) * rng.standard_normal()
+        self.pi = float(update(w, self.pi, db, da, bought, sold, top, bot, hit, lifted))
+        if rng.random() < w.P[s, 1 - s]:
+            self.s = 1 - s
+        self.n += 1
+        reward = self.x + self.q * self.z - before - w.phi * w.sigma**2 * w.dt * self.q**2
+        done = self.n == w.N
+        if done:
+            reward -= w.eta * self.q**2
+        return self.obs(), reward, done, False, {"q": self.q}
+
+
+def learned(w: World, policy: Policy, belief: bool = True, deltas: np.ndarray = DELTAS) -> Quoter:
+    def quote(n, i, pi, s):
+        o = [np.full(len(i), 1 - n / w.N), (i - w.Q) / w.Q]
+        if belief:
+            o.append(2 * pi - 1)
+        ib, ia = np.divmod(policy.pi(np.stack(o, axis=1)).argmax(axis=1), len(deltas))
+        q = i - w.Q
+        return np.where(q == w.Q, np.inf, deltas[ib]), np.where(q == -w.Q, np.inf, deltas[ia])
+
+    return quote
+
+
+def snap(plan: Plan, deltas: np.ndarray = DELTAS) -> Quoter:
+    def nearest(x):
+        return np.where(np.isfinite(x), deltas[np.abs(x[..., None] - deltas).argmin(-1)], x)
+
+    return lambda n, i, pi, s: tuple(nearest(lookup(x, n, i, pi)) for x in (plan.bid, plan.ask))
