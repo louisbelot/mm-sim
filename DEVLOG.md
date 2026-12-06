@@ -4206,3 +4206,65 @@ Next: why makers that keep stepping out (tight kill switch) beat no makers at
 all; a seller paced on the previous minute's volume as in Kirilenko et al.
 instead of cumulative volume; value buyers that read the indicative
 price during the halt.
+
+## 2026-12-05: longer memories for the duopoly learners, and a clock both can see
+
+Built `recall.py` (memory as a parameter: `recall(n)` for the last n
+comparison codes, `streak(K)` for the last code plus a count of steps since
+the quotes last differed), made `memory.py` take any memory with a sparse
+transition matrix, added `trigger.clock` (stick and carrot on the streak)
+and `trigger.lone`, and ran `examples/long_memory.py`.
+
+Design notes:
+
+- A `Memory` is `nxt` (state x 9 codes), `swap` (maker 2's view) and
+  `start`. The learners need swap(nxt(s, c)) = nxt(swap(s), 8 - c) so each
+  maker can compute the memory a counterfactual quote would have produced
+  from its own view; tested for recall 1 to 3 and two streak lengths.
+- `recall(n)` packs codes base 9 with the newest in the low digit, so swap
+  is just S - 1 - s, the same reversal as before. `recall(1)` is the old
+  memory exactly and all the old tests pass unchanged.
+- The streak counts an absent quote as level. Without that, a maker
+  reaching its inventory limit resets the clock and every punishment
+  restarts for reasons nobody chose.
+- Sparse chain: at most five entries per row, built as one COO array. The
+  Cesaro average in `reach` is now 3 x 4096 sparse vector products instead
+  of repeated squaring of a dense matrix, the same average.
+- `duopoly.gains` works on any leading axes now, so `improve` can take the
+  continuation as V[nxt[:, c]] for each code class (the next memory then
+  depends on the current memory state, not only on the code).
+- First run of the clock check gave the same +0.161 for every punishment
+  length. The best deviation was at q = (-2, -3): maker 2 at its short limit
+  cannot ask, so maker 1's ask is invisible to the clock and maker 1 quotes
+  the monopoly ask. That is a real property of an observable clock, so the
+  profile should already do it: `lone` re-optimizes exactly the cells where
+  the rival is absent, alternating between makers until nothing moves
+  (the class trick again, since the code there does not depend on the lone
+  quote).
+- With `free=False` and equal-quote punishments the clock values equal the
+  phase counter's, state by state (p = 0 maps to phase 1, p >= L to the
+  cooperative phase). Gains satisfy max(clock, 0) >= phase counter, since
+  the clock also allows withdrawing a quote unpunished.
+
+Results (A 140, k 1.5, phi 0.5, Q 5, gamma 0.99, tick 0.1, shared cartel):
+
+- Nash punishment on the clock: +0.18 at L = 1 rising to +2.77 at L = 50.
+  Uneven inventories give unequal Nash quotes, the clock never runs, and a
+  maker gains by matching the rival just to end the punishment. The phase
+  counter holds from L = 20 (-0.009).
+- Tight war: +0.116 at every L, from war states at q = (4, 4).
+- Both at the inside of the Nash quotes: +0.043 from L = 10. Not enforceable.
+- Learners, 16 runs x 5M steps, decay 1.2e-6, seed 11: async keeps 0.48
+  (last 1), 0.51 (last 2), 0.50 (streak 25) of the gap, exploit 8.5 to 10.1,
+  the undercut pays in every run. Streak rival tightens 1.08 ticks at t+1
+  then oscillates for about 20 steps and ends wider on balance. Sync 1/n:
+  -0.16, +0.03, -0.00; the streak pair is the only one where the undercut
+  pays in just 1 run of 16 (area 4.91 tick-steps tighter), exploit 3.0,
+  median punishment 5 steps.
+- Run time: async 2.4 s and sync 8 s per 20k steps for 16 runs; the full
+  sweep took about 50 minutes on 7 processes.
+
+Next: an inventory-dependent punishment that keeps the quotes equal (search
+over equal-quote penal codes on the clock, the harshest credible one in
+Abreu's sense), then deep RL makers on the continuous-depth game as in Cont
+and Xiong.
