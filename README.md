@@ -59,7 +59,9 @@ spread when each learns only from the quotes it posted, and further above it
 when they remember the rival's last quote; an exact check of trigger
 strategies shows how long a punishment that collusion would need, and
 learners with longer memories (the last two comparisons, or a clock since
-the quotes last differed) still punish too briefly to deter.
+the quotes last differed) still punish too briefly to deter. A search
+over punishments that keep the two makers' quotes equal cuts the best
+deviation gain in half and still leaves one.
 
 ![Avellaneda-Stoikov replication](docs/as_replication.png)
 
@@ -5473,6 +5475,105 @@ Bayes, and Monte Carlo means of the Bayes and informed quoters agree with their
 exact values within 4 se. In simulation E[1{s_n = 1} - pi_n] and
 E[(1{s_n = 1} - pi_n) pi_n] are zero within 4 se and E[pi_n] follows the prior.
 
+### Fills that move the price
+
+So far the regimes differed only in how often quotes fill. In a real book the
+worse regime is usually the one where the fills are informed: the market
+order that hits your bid knows the price is about to fall. `World` takes an
+informed fraction rho_s per regime and a jump size eps. A fill is toxic with
+probability rho_s, independently on each side, and a toxic bid fill moves the
+mid down by eps right after the trade (a toxic ask fill moves it up). This is
+the informed-flow picture of Cartea, Jaimungal and Penalva's adverse-selection
+chapter, with the twist that the informed fraction is hidden and switches with
+the regime.
+
+The maker sees the jump, so each side now has three outcomes (no fill, clean
+fill, toxic fill) and the filter runs on nine joint outcomes instead of four.
+The value of an outcome gets eps times the jump times the new inventory: a
+toxic bid fill that leaves you long q + 1 costs eps (q + 1). Both the exact
+belief-grid solver and the informed solver carry that term. In the informed
+solver it goes straight into the stage's up and down continuation values,
+`up - rho eps (q + 1)` and `dn + rho eps (q - 1)`. A fill on both sides in one
+step needs nothing: the expected jumps cancel at rho eps (lifted - hit) = 0.
+
+`examples/toxic_flow.py` solves four worlds with the same depth regimes as
+above (A 140/40, k 1.5/0.75, rate 2, phi 0.01, eta 0.05) and simulates every
+quoter on 100,000 paths:
+
+| world (rho, eps)                     | informed | Bayes | ce    | QMDP  | plugin | blind | kept  |
+| ------------------------------------ | -------- | ----- | ----- | ----- | ------ | ----- | ----- |
+| clean                                | 52.88    | 50.97 | 50.93 | 50.93 | 47.31  | 50.15 | 29.8% |
+| busy regime toxic (0.5/0.1, 0.5)     | 47.91    | 46.71 | 46.64 | 46.69 | 45.52  | 45.61 | 47.8% |
+| thin regime toxic (0.1/0.5, 0.5)     | 50.25    | 48.29 | 48.20 | 48.24 | 46.20  | 46.30 | 50.2% |
+| jumps only (A 90/90, k 1/1, 0.1/0.6) | 60.61    | 60.28 | 60.27 | 60.27 | 60.14  | 59.90 | 52.9% |
+
+"Kept" is (Bayes - blind) / (informed - blind), the share of the value of
+knowing the regime that the filter recovers. Every simulated mean sits within
+2.1 se of its exact value (all quoters share one seed, so their errors move
+together).
+
+![Toxic fills: Bayes quotes on the belief, longer horizons, PPO against Bayes](docs/toxic_flow.png)
+
+- Toxicity makes the filter worth more. The filter keeps 30% of the regime's
+  value in the clean world and about half in the toxic ones, because a jump
+  is a second, louder signal on top of the fill rate. In the jumps-only world
+  the fill rates are identical, so the jumps are the only signal, and the
+  filter still keeps 53%.
+- Toxicity widens the flat quotes and costs value at q = 0, but at the
+  inventory bound the informed solver is worth more than in the clean world:
+  a maker at its long limit only sells, and a toxic ask fill pushes
+  the price up while the rest of the position is still on the book.
+- Probing still pays and pays more: Bayes beats ce by 0.059 +- 0.009 when
+  the busy regime is toxic and 0.072 +- 0.010 when the thin one is (0.034 in
+  the clean world). When only the jumps differ, probing is worth 0.007 +-
+  0.006, nothing measurable: the jump probability per fill does not depend on
+  the depth, so a tighter quote buys more fills but not a better read per fill.
+- QMDP is closer to Bayes than ce in both toxic worlds (0.022 and 0.040
+  behind), but neither one probes.
+- Longer sessions with slow switching (thin-toxic world, rate 0.25): the
+  filter keeps 73.0% at T = 0.5, 78.7% at T = 1, 81.4% at T = 2 and 82.7% at
+  T = 4, and the probing value grows from 0.031 to 0.158. Per unit of time
+  Bayes loses 1.01 to the informed quoter at T = 0.5 and 0.60 at T = 4, while
+  blind stays around 3.5: a longer session spreads the cost of the first
+  reads over more time.
+
+PPO gets the same task. `hidden.Env` is the thin-toxic world as an episodic
+environment: the observation is time left, q/Q and, optionally, the filter's
+belief 2 pi - 1; the action picks a bid and an ask from 11 depths between
+0.25 and 2.75. `hidden.learned` turns a policy into a quoter for `simulate`,
+and `hidden.snap` rounds the Bayes plan to the same 11 depths so the
+comparison is fair. Bayes on the grid gets 48.12, 0.19 below the continuous
+Bayes quoter, so the grid is not what holds PPO back.
+
+Three seeds each, 1,500 iterations of 32 episodes (about 22 minutes a run):
+
+| agent         | seed 0 | seed 1 | seed 2 |
+| ------------- | ------ | ------ | ------ |
+| PPO, belief   | 43.18  | 44.69  | 43.93  |
+| PPO, no belief | 43.39 | 44.07  | 44.78  |
+
+Every run ends below the blind quoter (46.30) and 3.5 to 5.1 below Bayes.
+The belief feature does not help: 43.93 on average with it, 44.08 without.
+The learning curves flatten around 42 after about 1,000 iterations. With the
+belief the agents quote 2.25 to 2.31 wide and carry |q| 1.9 to 2.8; without it
+they quote about 2.0 and carry 1.3 to 1.5; Bayes quotes 1.91 with 1.38. A 0.07 value of probing is far below the noise of a policy
+gradient on episodes whose reward has a standard deviation of about 14, which
+is the honest summary: the exact solver can see a gain of a few hundredths, a
+learner sampling 9.6 million steps cannot.
+
+The checks: with toxicity the nine outcomes are a distribution and the
+posterior is a martingale to 1e-15, and the filter step equals Bayes' rule
+written out by hand for every hit/lift pair. With identical fill laws the
+jumps alone carry information, more for tighter quotes, and none when eps is
+zero. Equal informed fractions give the single-regime value at every belief;
+no switching gives the informed solution on the pi = 0 and pi = 1 rows to
+1e-9. Monte Carlo means of the Bayes and informed quoters match their exact
+values within 4 se, the filter is calibrated in simulation, and toxicity
+widens the flat quote at every step. The environment's mean reward for a
+constant action matches `evaluate` on the same constant plan within 4 se,
+and `learned` picks the same action as the policy's greedy choice on the
+environment's own observation.
+
 ## Two market makers and a tick
 
 Every quoter so far had the order flow to itself. `duopoly.py` puts two of
@@ -5970,6 +6071,73 @@ the rival's bid is more than 0.1 tick away from where it was.
 - The one-step memory pair here gets 0.48 against 0.54 above, with a
   different seed, 5M steps instead of 3M and a slower exploration decay;
   that is about one standard deviation of the run-to-run spread.
+
+### Penal codes that keep the quotes equal
+
+The clock above fails for a specific reason. A Nash punishment gives the two
+makers different quotes whenever their inventories differ, the clock only
+runs while the quotes are equal, and so the punishment never ends. The tight
+war keeps the quotes equal but is too harsh to be credible at large
+inventories. Abreu's (1986) answer for repeated oligopoly is to look for the
+harshest punishment that is itself an equilibrium, and to make it as short
+as possible with a carrot at the end. On the clock that means a stick whose
+quotes are equal at every inventory pair (so the clock counts it down) but
+are allowed to depend on the inventories.
+
+`mmsim.penal` searches that family. A code is a table j(q1, q2) of bid depths
+in ticks, symmetric in the two inventories, with the ask taken from the
+mirrored state, j(-q1, -q2). `stick` turns it into shared quotes for both
+makers, so maker 2 at (q1, q2) quotes what maker 1 quotes at (q2, q1) and the
+quotes are equal wherever both makers can quote. `score` runs the clock with
+the shared cartel as the carrot and the code as the stick for L steps, and
+returns the best one-shot deviation gain over every state (cartel phase,
+stick phases, and the eight restart states), the sum of all positive gains,
+and maker 1's mean value in the restart states at q = (0, 0). `search` is coordinate
+descent over the 66 free entries: each sweep tries every depth for each
+entry, in parallel if given a pool, and keeps a change only if it lowers the
+worst gain, then the total excess, then the restart value.
+
+`examples/penal_codes.py` runs it on the game from the previous sections
+(A 140, k 1.5, phi 0.5, Q 5, gamma 0.99, tick 0.1), starting from the tight
+war, 12 sweeps at most:
+
+| L  | war    | searched | sweeps | worst state                | cartel phase |
+| -- | ------ | -------- | ------ | -------------------------- | ------------ |
+| 1  | 0.1158 | 0.0999   | 12     | cartel at q = (-3, -5)     | 0.0999       |
+| 2  | 0.1158 | 0.0945   | 9      | stick step 1, q = (-4, -2) | 0.0945       |
+| 3  | 0.1158 | 0.0945   | 6      | stick step 2, q = (-2, -4) | 0.0941       |
+| 5  | 0.1158 | 0.0718   | 12     | stick step 4, q = (-3, -4) | 0.0649       |
+| 10 | 0.1158 | 0.0622   | 12     | stick step 9, q = (-4, 4)  | 0.0607       |
+| 20 | 0.1158 | 0.0648   | 8      | stick step 19, q = (3, -1) | 0.0000       |
+
+![Equal-quote penal codes: deviation gain by punishment length, and the best code's bid depths](docs/penal_codes.png)
+
+No equal-quote code found here holds the shared cartel. The search halves
+the war's gain at L = 10 (0.062 against 0.116), and at L = 20 the cartel
+phase itself is safe: no maker gains by leaving the cartel at any inventory.
+What fails at L = 20 is the stick. Late in the punishment (step 19 of 20, at
+q = (3, -1)) a maker gains 0.065 by breaking the equal quote: what the equal
+quote costs it at that inventory pair is more than restarting the stick costs. That is the tension Abreu's construction resolves with a stick
+aimed at the deviator alone: the deviator's punishment is the worst
+equilibrium for the deviator, and the other firm is paid to carry it out. An
+equal-quote code cannot single anyone out. It punishes both makers by the
+same quotes at whatever inventories they hold, so a stick harsh enough for
+the deviator at one inventory pair is a reason for the punisher to deviate at
+another. The best code's table shows the search reaching for exactly that:
+wide bids (up to the 15-tick edge) where one maker is long 3 or 4, so the
+long maker is not forced to buy, and mostly the war's tight quotes elsewhere.
+
+The other caveat is the search. Coordinate descent on a worst-case gain is a
+local method, and three of the six runs stopped at the 12-sweep cap. Each
+gain above is the best one found, so it bounds the best equal-quote code from
+above; it does not prove that no code works.
+
+The checks: the all-zero code is exactly `trigger.war`; every code gives
+equal quotes for the two makers wherever both can quote, b1 = b2 transposed
+and the ask table equal to the bid table mirrored through the origin;
+asymmetric tables and unequal limits are refused. The score's gain equals
+the clock's own gain, the search never accepts a worse score, and a search
+started at its own converged answer does not move.
 
 ## Install
 
