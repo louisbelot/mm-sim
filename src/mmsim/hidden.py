@@ -11,6 +11,7 @@ from . import regime
 from . import robust as r
 
 OUTCOMES = ((0, 0), (1, 0), (0, 1), (1, 1))
+SIDES = ((0, 0), (1, 0), (1, 1))
 
 
 @dataclass(frozen=True)
@@ -25,6 +26,8 @@ class World:
     phi: float = 0.0
     eta: float = 0.0
     pi0: float = 0.5
+    rho: tuple[float, float] = (0.0, 0.0)
+    eps: float = 0.0
 
     def __post_init__(self) -> None:
         if max(self.A) * self.dt > 1 or min(self.A) <= 0:
@@ -33,6 +36,12 @@ class World:
             raise ValueError("k and sigma must be positive")
         if min(self.rate) < 0 or not 0 <= self.pi0 <= 1:
             raise ValueError("rates must be nonnegative and pi0 a probability")
+        if min(self.rho) < 0 or max(self.rho) > 1 or self.eps < 0:
+            raise ValueError("rho must be probabilities and eps nonnegative")
+
+    @property
+    def toxic(self) -> bool:
+        return self.eps > 0 and max(self.rho) > 0
 
     @property
     def N(self) -> int:
@@ -75,25 +84,41 @@ def fills(w: World, bid, ask, top, bot) -> tuple[np.ndarray, np.ndarray]:
     return pb, pa
 
 
+def toxicity(w: World, ndim: int) -> np.ndarray:
+    rho = np.array(w.rho) if w.toxic else np.zeros(2)
+    return rho.reshape((2,) + (1,) * ndim)
+
+
+def side(p, rho, filled, bad):
+    return np.where(filled, p * np.where(bad, rho, 1 - rho), 1 - p)
+
+
 def outcomes(w: World, pi, bid, ask, top, bot):
     pb, pa = fills(w, bid, ask, top, bot)
-    for eb, ea in OUTCOMES:
-        L = (pb if eb else 1 - pb) * (pa if ea else 1 - pa)
-        m = (1 - pi) * L[0] + pi * L[1]
-        post = np.divide(pi * L[1], m, out=np.broadcast_to(pi, m.shape).astype(float), where=m > 0)
-        yield eb, ea, m, post
+    rho = toxicity(w, pb.ndim - 1)
+    sides = SIDES if w.toxic else SIDES[:2]
+    for eb, tb in sides:
+        Lb = side(pb, rho, eb, tb)
+        for ea, ta in sides:
+            L = Lb * side(pa, rho, ea, ta)
+            m = (1 - pi) * L[0] + pi * L[1]
+            post = np.divide(
+                pi * L[1], m, out=np.broadcast_to(pi, m.shape).astype(float), where=m > 0
+            )
+            yield eb, ea, ta - tb, m, post
 
 
-def update(w: World, pi, bid, ask, bought, sold, top, bot):
+def update(w: World, pi, bid, ask, bought, sold, top, bot, hit=False, lifted=False):
     pb, pa = fills(w, bid, ask, top, bot)
-    L = np.where(bought, pb, 1 - pb) * np.where(sold, pa, 1 - pa)
+    rho = toxicity(w, pb.ndim - 1)
+    L = side(pb, rho, bought, hit) * side(pa, rho, sold, lifted)
     post = pi * L[1] / ((1 - pi) * L[0] + pi * L[1])
     return predict(w, post)
 
 
 def information(w: World, pi, bid, ask, top=False, bot=False):
     mi = 0.0
-    for _, _, m, post in outcomes(w, pi, bid, ask, top, bot):
+    for *_, m, post in outcomes(w, pi, bid, ask, top, bot):
         for p, prior in ((post, pi), (1 - post, 1 - pi)):
             ratio = np.divide(p, prior, out=np.ones_like(p), where=(p > 0) & (prior > 0))
             mi = mi + m * p * np.log(ratio)
@@ -133,9 +158,11 @@ def cells(w: World, grid: int) -> Cells:
 def objective(w: World, W: np.ndarray, c: Cells, bid, ask, learn: bool = True):
     nxt = predict(w, c.pi)
     total = 0.0
-    for eb, ea, m, post in outcomes(w, c.pi, bid, ask, c.top, c.bot):
+    for eb, ea, jump, m, post in outcomes(w, c.pi, bid, ask, c.top, c.bot):
         gain = eb * np.where(c.top, 0.0, bid) + ea * np.where(c.bot, 0.0, ask)
         j = np.clip(c.i + eb - ea, 0, 2 * w.Q)
+        if jump:
+            gain = gain + w.eps * jump * (j - w.Q)
         total = total + m * (gain + interp(W, predict(w, post) if learn else nxt, j))
     return total
 
@@ -232,6 +259,14 @@ def evaluate(w: World, bid: np.ndarray, ask: np.ndarray) -> np.ndarray:
     return V
 
 
+def stage(w: World, W: np.ndarray, rho) -> r.Stage:
+    st = regime.stage(w, W)
+    if not w.toxic:
+        return st
+    cost = np.broadcast_to(rho, st.q.shape) * w.eps
+    return st._replace(up=st.up - cost * (st.q + 1), dn=st.dn + cost * (st.q - 1))
+
+
 def informed(w: World) -> Plan:
     M = len(w.q)
     A, k = (np.repeat(x, M) for x in (w.A, w.k))
@@ -240,7 +275,7 @@ def informed(w: World) -> Plan:
     bid, ask = np.empty((w.N, 2, M)), np.empty((w.N, 2, M))
     warm = None
     for n in range(w.N - 1, -1, -1):
-        st = regime.stage(w, w.P @ V[n + 1] - w.penalty())
+        st = stage(w, w.P @ V[n + 1] - w.penalty(), np.repeat(w.rho, M))
         qb, qa = warm = r.respond(st, 0.0, A, k, warm)
         bid[n], ask[n] = qb.reshape(2, M), qa.reshape(2, M)
         V[n] = r.payoff(st, qb, qa, 0.0, A, k).reshape(2, M)
@@ -253,7 +288,8 @@ def qmdp(w: World, full: Plan, grid: int = 101) -> Plan:
     bid, ask = np.empty((w.N, grid, M)), np.empty((w.N, grid, M))
     warm = None
     for n in range(w.N - 1, -1, -1):
-        sts = [regime.stage(w, (w.P @ full.V[n + 1] - w.penalty())[s][None]) for s in (0, 1)]
+        W = w.P @ full.V[n + 1] - w.penalty()
+        sts = [stage(w, W[s][None], w.rho[s]) for s in (0, 1)]
 
         def f(b, a, sts=sts):
             v = [r.payoff(sts[s], b, a, 0.0, w.A[s], w.k[s]) for s in (0, 1)]
@@ -333,7 +369,8 @@ def simulate(
     reward, count, quoted, sides = (np.zeros(paths) for _ in range(4))
     hist = (np.empty((w.N, paths)), np.empty((w.N, paths), dtype=int)) if keep else None
     leave = np.array([w.P[0, 1], w.P[1, 0]])
-    A, k = np.array(w.A), np.array(w.k)
+    A, k, rho = np.array(w.A), np.array(w.k), np.array(w.rho)
+    hit = lifted = np.zeros(paths, dtype=bool)
     for n in range(w.N):
         if hist is not None:
             hist[0][n], hist[1][n] = pi, s
@@ -342,12 +379,16 @@ def simulate(
         pb = np.where(top, 0.0, A[s] * w.dt * np.exp(-k[s] * np.where(top, 0.0, db)))
         pa = np.where(bot, 0.0, A[s] * w.dt * np.exp(-k[s] * np.where(bot, 0.0, da)))
         bought, sold = rng.random(paths) < pb, rng.random(paths) < pa
+        if w.toxic:
+            hit = bought & (rng.random(paths) < rho[s])
+            lifted = sold & (rng.random(paths) < rho[s])
         both = ~(top | bot)
         quoted += np.where(both, db + da, 0.0)
         sides += both
         before = x + q * z
         x = x + np.where(sold, z + da, 0.0) - np.where(bought, z - db, 0.0)
-        pi = update(w, pi, db, da, bought, sold, top, bot)
+        z = z + w.eps * (lifted.astype(float) - hit)
+        pi = update(w, pi, db, da, bought, sold, top, bot, hit, lifted)
         q = q + bought - sold
         count += bought + sold
         z = z + w.sigma * np.sqrt(w.dt) * rng.standard_normal(paths)
@@ -356,3 +397,4 @@ def simulate(
     reward -= w.eta * q.astype(float) ** 2
     spread = np.divide(quoted, sides, out=np.full(paths, np.nan), where=sides > 0)
     return Run(reward, q, count, spread, *(hist or ()))
+
