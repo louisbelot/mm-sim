@@ -201,8 +201,13 @@ def side(game: Game, d1, d2, g1, h1, g2, h2) -> tuple[np.ndarray, np.ndarray]:
 
 
 def gains(V: np.ndarray) -> tuple[np.ndarray, ...]:
-    p = np.pad(V, 1, mode="edge")
-    return p[2:, 1:-1] - V, p[1:-1, 2:] - V, p[:-2, 1:-1] - V, p[1:-1, :-2] - V
+    p = np.pad(V, [(0, 0)] * (V.ndim - 2) + [(1, 1), (1, 1)], mode="edge")
+    return (
+        p[..., 2:, 1:-1] - V,
+        p[..., 1:-1, 2:] - V,
+        p[..., :-2, 1:-1] - V,
+        p[..., 1:-1, :-2] - V,
+    )
 
 
 def advance(game: Game, V1, V2, quotes) -> tuple[np.ndarray, np.ndarray]:
