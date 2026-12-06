@@ -57,7 +57,9 @@ can also share one book: their dynamic game is solved exactly, and two
 Q-learners trained against each other on it settle above the competitive
 spread when each learns only from the quotes it posted, and further above it
 when they remember the rival's last quote; an exact check of trigger
-strategies shows how long a punishment that collusion would need.
+strategies shows how long a punishment that collusion would need, and
+learners with longer memories (the last two comparisons, or a clock since
+the quotes last differed) still punish too briefly to deter.
 
 ![Avellaneda-Stoikov replication](docs/as_replication.png)
 
@@ -5881,6 +5883,93 @@ the change in the rival's mean bid depth, in ticks, the step after it.
   collusive.
 - The constant-rate synchronous memory learners (dotted blue) never settle:
   the spread in the right panel keeps jumping after 2M steps.
+
+### Longer memories, and a clock both makers can see
+
+The trigger analysis counts punishment phases, which a learner cannot see:
+it only sees quotes. `mmsim.recall` makes the memory a parameter. A `Memory`
+is a transition table from (memory state, comparison code) to the next
+state, a permutation `swap` that turns maker 1's view into maker 2's, and a
+start state. `recall(n)` keeps the last n comparison codes (9^n states,
+`recall(1)` is the memory above). `streak(K)` keeps the last code when the
+quotes differed and otherwise counts the steps since they last differed, up
+to K: 8 + K states. For the streak an absent quote (a maker at its
+inventory limit) counts as level, since there is nobody to undercut. The
+tests check that `swap` commutes with the transition, swap(next(s, c)) =
+next(swap(s), 8 - c), which is what lets each learner update from its own
+view.
+
+The joint state is now up to 81 x 121 = 9801 states, too many for the dense
+solve, so `memory.chain` builds a sparse matrix (each row has at most five
+entries: stay, or one inventory step for either maker) and `evaluate` uses
+a sparse LU. `improve` and `respond` take the memory, and the brute-force
+check over every (bid, ask) pair still agrees to 1e-12 for `recall(2)` and
+`streak(3)`.
+
+`trigger.clock` puts stick and carrot (Abreu 1986) on the streak: quote the
+collusive prices once the quotes have agreed for L steps, the punishment
+before that, so any deviation, including one inside the punishment, restarts
+it. With a punishment where both makers quote the same price this
+reproduces the phase counter's values to 1e-10. One thing the clock does
+not see: when the rival cannot quote a side, the other maker can price that
+side as a monopolist for free. `trigger.lone` lets each maker re-optimize
+exactly those cells (alternating policy improvement, both makers) before
+the check, otherwise every profile shows a gain that has nothing to do with
+punishment.
+
+`examples/long_memory.py`, same game (tick 0.1, phi 0.5, gamma 0.99,
+Q 5), shared cartel on path:
+
+```
+best deviation gain against the shared cartel, by punishment length
+              punishment       1       2       3       5      10      20      30      50
+                    Nash  +0.182  +0.267  +0.342  +0.477  +0.780  +1.360  +1.906  +2.773
+                     war  +0.116  +0.116  +0.116  +0.116  +0.116  +0.116  +0.116  +0.116
+     Nash inside, shared  +0.110  +0.103  +0.099  +0.082  +0.043  +0.043  +0.043  +0.043
+     phase counter, Nash  +0.112  +0.106  +0.096  +0.075  +0.003  -0.009  -0.016  -0.019
+
+16 runs of 5,000,000 steps per learner
+             learner         gain   half exploit  pays rival t+1   area lasts
+       async, last 1  0.48 +-0.06  0.480  10.071  1.00    -0.391   0.17     9
+       async, last 2  0.51 +-0.02  0.373   8.457  1.00    -0.092   1.49     3
+    async, streak 25  0.50 +-0.07  0.444   9.466  1.00    -1.076  -1.23     8
+    sync 1/n, last 1 -0.16 +-0.03  0.123   1.759  0.00    -0.099   0.18     0
+    sync 1/n, last 2  0.03 +-0.02  0.177   5.749  1.00    -0.196   0.28     2
+ sync 1/n, streak 25 -0.00 +-0.15  0.163   3.027  0.06    -0.283   4.91     5
+```
+
+"area" is the rival's bid summed over the 60 steps after a forced undercut,
+in ticks tighter than before it; "lasts" is the median last step at which
+the rival's bid is more than 0.1 tick away from where it was.
+
+![Longer memories](docs/long_memory.png)
+
+- Nash reversion cannot be run on a clock. At uneven inventories the Nash
+  quotes differ, so the clock resets every step and the punishment never
+  ends; the longer L, the more a maker gains by matching the rival's quote
+  just to let the clock run (+0.18 at L = 1, +2.77 at L = 50). The phase
+  counter, which nobody can observe, holds the shared cartel from L = 20.
+- A price war on the clock fails at every length by the same +0.116. The
+  best deviation sits in the war itself at q = (4, 4): long four units,
+  quoting the tightest bid costs more than restarting the war.
+- Both makers quoting the inside of the Nash quotes keeps the clock running
+  and gets the gain down to +0.043 from L = 10 on, but no fixed punishment
+  I tried holds the shared cartel on an observable clock. A credible one
+  would have to depend on inventory and still keep the quotes equal.
+- Longer memory does not make learners deter. Asynchronous learners keep
+  48 to 51% of the Nash-to-cartel gap with any of the three memories and
+  the forced undercut pays in all 16 runs of each. The streak learner
+  answers hardest (1.08 ticks tighter the next step against 0.39 with one
+  step of memory) but then flips between tight and wide for about 20 steps
+  and ends wider on balance (area -1.23).
+- With the 1/n rate the synchronous pairs end at Nash or just above (-0.16,
+  +0.03, -0.00). The streak pair is the only one where the undercut almost
+  never pays (1 run in 16) and where the rival stays tighter in total
+  (area 4.91), but its exploit is still 3.0 and its median punishment lasts
+  5 steps, far from the 20 the phase counter needs.
+- The one-step memory pair here gets 0.48 against 0.54 above, with a
+  different seed, 5M steps instead of 3M and a slower exploration decay;
+  that is about one standard deviation of the run-to-run spread.
 
 ## Install
 
