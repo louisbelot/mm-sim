@@ -95,3 +95,37 @@ def test_shared_cartel_splits_evenly(cartel):
     total = (cartel.V1 + cartel.V2)[Q, Q]
     assert 0.8 * total < 2 * V1[Q, Q] <= total + 1e-10
     assert abs(cartel.V1[Q, Q] - cartel.V2[Q, Q]) > abs(V1[Q, Q] - V2[Q, Q]) + 0.1
+
+
+@pytest.mark.parametrize("length", [1, 3])
+def test_clock_runs_the_phases(cartel, length):
+    coop, war = tr.shared(SMALL, cartel.quotes), tr.war(SMALL)
+    res, _, m = tr.clock(SMALL, GAMMA, coop, war, length, length + 2, free=False)
+    ref = tr.check(SMALL, GAMMA, coop, war, length)
+    run = np.r_[np.zeros(8, dtype=int), np.arange(1, length + 3)]
+    phase = np.where(run >= length, 0, run + 1)
+    assert np.abs(res.V1 - ref.V1[phase]).max() < 1e-10
+    assert np.abs(res.V2 - ref.V2[phase]).max() < 1e-10
+    assert max(res.gain, 0.0) >= ref.gain - 1e-12
+
+
+def test_nash_on_the_clock_is_nash(nash):
+    res, _, _ = tr.clock(SMALL, GAMMA, nash.quotes, nash.quotes, 3)
+    assert res.gain < 1e-9
+    assert np.abs(res.V1 - nash.V1).max() < 1e-9
+
+
+def test_lone_quotes_settle(cartel):
+    coop, war = tr.shared(SMALL, cartel.quotes), tr.war(SMALL)
+    _, raw, m = tr.clock(SMALL, GAMMA, coop, war, 2, free=False)
+    fixed = tr.lone(SMALL, GAMMA, raw, m)
+    for x, y, rival in zip(raw, fixed, (raw[2], raw[3], raw[0], raw[1]), strict=True):
+        assert np.all((x == y) | np.isinf(rival))
+    assert any(not np.array_equal(x, y) for x, y in zip(raw, fixed, strict=True))
+    again = tr.lone(SMALL, GAMMA, fixed, m)
+    assert all(np.array_equal(x, y) for x, y in zip(fixed, again, strict=True))
+
+
+def test_clock_must_cover_the_punishment(nash):
+    with pytest.raises(ValueError):
+        tr.clock(SMALL, GAMMA, nash.quotes, nash.quotes, 4, 3)
