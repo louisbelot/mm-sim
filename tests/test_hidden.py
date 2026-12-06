@@ -3,6 +3,7 @@ import pytest
 
 from mmsim import hidden as h
 from mmsim import robust as r
+from mmsim.ppo import Policy
 
 SMALL = h.World(T=0.2, Q=6, phi=0.01, eta=0.05, rate=(1.0, 1.0))
 
@@ -251,3 +252,46 @@ def test_toxicity_widens_quotes_and_costs_value(toxic):
     assert np.all(full.V[0, :, [0, -1]] > clean.V[0, :, [0, -1]])
     assert h.start(TOX, full) > h.start(TOX, bayes) > h.start(TOX, h.blind(TOX, bayes))
 
+
+def test_env_reward_matches_the_exact_value_of_a_constant_quote():
+    w = h.World(T=0.05, Q=3, phi=0.05, eta=0.1, rate=(20.0, 5.0), rho=(0.2, 0.7), eps=0.5)
+    env = h.Env(w)
+    action = 3 * len(env.deltas) + 2
+    shape = (w.N, 5, len(w.q))
+    bid, ask = np.full(shape, env.deltas[3]), np.full(shape, env.deltas[2])
+    value = h.start(w, h.Plan(h.evaluate(w, bid, ask), bid, ask))
+    total = []
+    for seed in range(6000):
+        env.reset(seed=seed)
+        done, rew = False, 0.0
+        while not done:
+            _, x, done, _, _ = env.step(action)
+            rew += x
+        total.append(rew)
+    assert abs(np.mean(total) - value) < 4 * np.std(total) / np.sqrt(len(total))
+
+
+def test_learned_quoter_is_the_greedy_policy():
+    w = h.World(Q=10)
+    n_act = len(h.DELTAS)
+    policy = Policy(3, n_act**2, (16,), np.random.default_rng(0))
+    quote = h.learned(w, policy)
+    i = np.arange(1, 2 * w.Q)
+    pi = np.linspace(0.05, 0.95, len(i))
+    bid, ask = quote(7, i, pi, None)
+    for k in range(len(i)):
+        env = h.Env(w)
+        env.n, env.q, env.pi = 7, int(i[k] - w.Q), pi[k]
+        a = policy.greedy(env.obs())
+        assert (bid[k], ask[k]) == (env.deltas[a // n_act], env.deltas[a % n_act])
+
+
+def test_snap_rounds_the_plan_to_the_action_grid(toxic):
+    _, bayes = toxic
+    i, pi = np.arange(len(TOX.q)), np.full(len(TOX.q), 0.4)
+    bid, ask = h.snap(bayes)(3, i, pi, None)
+    raw, rask = h.believer(bayes)(3, i, pi, None)
+    inner = np.isfinite(raw)
+    assert np.all(np.isin(bid[inner], h.DELTAS)) and np.all(np.isinf(bid[~inner]))
+    assert np.all(np.abs(bid[inner] - np.clip(raw[inner], 0.25, 2.75)) <= 0.125 + 1e-12)
+    assert np.isinf(ask[0]) and np.isinf(rask[0]) and np.isfinite(ask[1:]).all()
