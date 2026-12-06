@@ -6,7 +6,8 @@ import numpy as np
 
 from .duopoly import Game, advance, depth
 from .learners import value
-from .memory import carry, mirror, offers
+from .memory import carry, deviation, evaluate, mirror, offers
+from .recall import Memory, streak
 
 
 class Trigger(NamedTuple):
@@ -95,3 +96,53 @@ def shared(game: Game, quotes) -> tuple[np.ndarray, ...]:
         np.where(q2 < Q2, b, np.inf),
         np.where(q2 > -Q2, a, np.inf),
     )
+
+
+def lone(game: Game, gamma: float, quotes, mem: Memory, tol: float = 1e-12, cap: int = 100):
+    b1, a1, b2, a2 = (np.array(x, dtype=float) for x in np.broadcast_arrays(*quotes))
+    for _ in range(cap):
+        moved = False
+        for who in (1, 2):
+            qs = (b1, a1, b2, a2)
+            V = evaluate(game, gamma, qs, mem.follow(qs))[who - 1]
+            g, qs, turn = (game, qs, lambda x: x) if who == 1 else mirror(game, qs, mem=mem)
+            own_b, own_a, rival_b, rival_a = qs
+            V, now = turn(V), mem.code(*qs)
+            ub = ua = 0.0
+            for c in range(9):
+                d, wb, wa = offers(g, gamma * V[mem.nxt[:, c]], rival_b, rival_a)
+                ub = np.where(now == c, wb, ub)
+                ua = np.where(now == c, wa, ua)
+            new = []
+            for own, rival, u in ((own_b, rival_b, ub), (own_a, rival_a, ua)):
+                here = np.take_along_axis(u, np.searchsorted(d[:, 0, 0, 0], own)[None], 0)[0]
+                better = np.isinf(rival) & (u.max(axis=0) > here + tol)
+                moved |= bool(better.any())
+                new.append(turn(np.where(better, d[u.argmax(axis=0), 0, 0, 0], own)))
+            if who == 1:
+                b1, a1 = new
+            else:
+                b2, a2 = new
+        if not moved:
+            return b1, a1, b2, a2
+    raise RuntimeError(f"lone quotes did not settle in {cap} rounds")
+
+
+def clock(
+    game: Game, gamma: float, coop, punish, length: int, K: int | None = None, free: bool = True
+):
+    K = length if K is None else K
+    if not 1 <= length <= K:
+        raise ValueError("the clock has to count to the end of the punishment")
+    mem = streak(K)
+    run = np.r_[np.zeros(8), np.arange(1, K + 1)][:, None, None]
+    shape = np.broadcast_shapes(*map(np.shape, coop), *map(np.shape, punish))
+    quotes = tuple(
+        np.where(run >= length, np.broadcast_to(x, shape), np.broadcast_to(y, shape))
+        for x, y in zip(coop, punish, strict=True)
+    )
+    if free:
+        quotes = lone(game, gamma, quotes, mem)
+    V1, V2 = evaluate(game, gamma, quotes, mem.follow(quotes))
+    g1, g2 = deviation(game, gamma, quotes, V1, V2, mem)
+    return Trigger(V1, V2, g1, g2), quotes, mem
