@@ -42,7 +42,7 @@ def test_posterior_is_a_martingale():
     w = h.World()
     pi = np.linspace(0, 1, 11)
     total, mean = 0.0, 0.0
-    for _, _, m, post in h.outcomes(w, pi, 0.3, 2.0, False, False):
+    for *_, m, post in h.outcomes(w, pi, 0.3, 2.0, False, False):
         total, mean = total + m, mean + m * post
     assert np.allclose(total, 1.0, atol=1e-15)
     assert np.allclose(mean, pi, atol=1e-15)
@@ -161,3 +161,93 @@ def test_quotes_move_from_one_regime_to_the_other(plans):
     assert bayes.bid[0, 0, i] == pytest.approx(full.bid[0, 0, i], abs=0.02)
     assert bayes.bid[0, -1, i] == pytest.approx(full.bid[0, 1, i], abs=0.02)
     assert np.all(np.diff(bayes.bid[0, :, i]) > 0)
+
+
+TOX = h.World(T=0.2, Q=6, phi=0.01, eta=0.05, rate=(1.0, 1.0), rho=(0.1, 0.6), eps=0.4)
+
+
+@pytest.fixture(scope="module")
+def toxic():
+    return h.informed(TOX), h.bayes(TOX, 41)
+
+
+def test_toxic_world_rejects_bad_parameters():
+    with pytest.raises(ValueError):
+        h.World(rho=(0.5, 1.5))
+    with pytest.raises(ValueError):
+        h.World(eps=-0.1)
+    assert not h.World(rho=(0.2, 0.5)).toxic
+    assert not h.World(eps=0.3).toxic
+
+
+def test_toxic_outcomes_are_a_distribution_and_a_martingale():
+    pi = np.linspace(0, 1, 11)
+    seen, total, mean = [], 0.0, 0.0
+    for eb, ea, jump, m, post in h.outcomes(TOX, pi, 0.3, 2.0, False, False):
+        seen.append((eb, ea, jump))
+        total, mean = total + m, mean + m * post
+    assert len(seen) == 9 and len(set(seen)) == 8
+    assert np.allclose(total, 1.0, atol=1e-15)
+    assert np.allclose(mean, pi, atol=1e-15)
+
+
+def test_toxic_update_is_bayes_on_fills_and_jumps():
+    pi, db, da = 0.3, 0.4, 1.1
+    a, k, rho = np.array(TOX.A) * TOX.dt, np.array(TOX.k), np.array(TOX.rho)
+    pb, pa = a * np.exp(-k * db), a * np.exp(-k * da)
+    for hit, lifted in ((False, False), (True, False), (False, True), (True, True)):
+        L = pb * (rho if hit else 1 - rho) * pa * (rho if lifted else 1 - rho)
+        post = pi * L[1] / (pi * L[1] + (1 - pi) * L[0])
+        want = post * TOX.P[1, 1] + (1 - post) * TOX.P[0, 1]
+        got = h.update(TOX, pi, db, da, True, True, False, False, hit, lifted)
+        assert got == pytest.approx(want, abs=1e-15)
+
+
+def test_jumps_alone_carry_information():
+    w = h.World(A=(100.0, 100.0), k=(1.0, 1.0), rho=(0.1, 0.6), eps=0.4)
+    assert h.information(w, 0.5, 0.3, 0.3) > h.information(w, 0.5, 1.0, 1.0) > 0
+    clean = h.World(A=(100.0, 100.0), k=(1.0, 1.0), rho=(0.1, 0.6))
+    assert h.information(clean, 0.5, 0.3, 0.3) == pytest.approx(0.0, abs=1e-15)
+
+
+def test_equal_toxicity_needs_no_belief():
+    w = h.World(T=0.2, Q=6, A=(140.0, 140.0), k=(1.5, 1.5), phi=0.01, rho=(0.4, 0.4), eps=0.3)
+    plan, full = h.bayes(w, 11), h.informed(w)
+    assert np.allclose(plan.V, full.V[:, :1], atol=1e-9)
+    assert np.allclose(full.V[:, 0], full.V[:, 1], atol=1e-12)
+
+
+def test_toxic_known_regime_matches_informed():
+    w = h.World(T=0.2, Q=6, phi=0.01, eta=0.05, rate=(0.0, 0.0), rho=(0.1, 0.6), eps=0.4)
+    plan, full = h.bayes(w, 21), h.informed(w)
+    assert np.allclose(plan.V[:, 0], full.V[:, 0], atol=1e-9)
+    assert np.allclose(plan.V[:, -1], full.V[:, 1], atol=1e-9)
+
+
+def test_toxic_monte_carlo_agrees_with_both_solutions(toxic):
+    full, bayes = toxic
+    for quoter, plan, seed in ((h.oracle(full), full, 5), (h.believer(bayes), bayes, 6)):
+        run = h.simulate(TOX, quoter, 40_000, seed)
+        se = run.reward.std() / np.sqrt(len(run.reward))
+        assert abs(run.reward.mean() - h.start(TOX, plan)) < 4 * se
+
+
+def test_toxic_filter_is_calibrated(toxic):
+    _, bayes = toxic
+    run = h.simulate(TOX, h.believer(bayes), 40_000, 7, keep=True)
+    se = 4 / np.sqrt(run.s.shape[1])
+    for n in (1, TOX.N // 2, TOX.N - 1):
+        s, pi = run.s[n], run.pi[n]
+        assert abs(np.mean(s - pi)) < se
+        assert abs(np.mean((s - pi) * pi)) < se
+
+
+def test_toxicity_widens_quotes_and_costs_value(toxic):
+    full, bayes = toxic
+    clean = h.informed(h.World(T=0.2, Q=6, phi=0.01, eta=0.05, rate=(1.0, 1.0)))
+    i = TOX.Q
+    assert np.all(full.bid[:, :, i] > clean.bid[:, :, i])
+    assert np.all(full.V[0, :, i] < clean.V[0, :, i])
+    assert np.all(full.V[0, :, [0, -1]] > clean.V[0, :, [0, -1]])
+    assert h.start(TOX, full) > h.start(TOX, bayes) > h.start(TOX, h.blind(TOX, bayes))
+
