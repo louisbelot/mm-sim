@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from mmsim import memory as mem
-from mmsim.recall import ONE, digit, recall, streak
+from mmsim.recall import ONE, blame, digit, recall, streak, suspect
 
 
 def walk(m, codes, s=None):
@@ -24,7 +24,9 @@ def test_two_keeps_the_previous_code():
     assert walk(m, [7, 2, 5]) == 5 + 9 * 2
 
 
-@pytest.mark.parametrize("m", [recall(1), recall(2), recall(3), streak(1), streak(6)])
+@pytest.mark.parametrize(
+    "m", [recall(1), recall(2), recall(3), streak(1), streak(6), blame(1), blame(4)]
+)
 def test_swap_is_the_rival_view(m):
     s = np.arange(m.size)[:, None]
     c = np.arange(9)[None, :]
@@ -44,11 +46,29 @@ def test_streak_counts_calm_steps():
     assert m.swap[0] == 7 and m.swap[3] == 4
 
 
+def test_suspect_names_the_maker_inside():
+    assert suspect(np.arange(9)).tolist() == [2, 2, 3, 2, 0, 1, 3, 1, 1]
+
+
+def test_blame_tracks_the_suspect():
+    m = blame(3)
+    assert m.size == 10 and m.start == 0
+    assert walk(m, [4, 4]) == 0
+    assert walk(m, [8]) == 1 and walk(m, [0]) == 4 and walk(m, [2]) == 7
+    assert walk(m, [8, 4, 4]) == 3 and walk(m, [8, 4, 4, 4]) == 0
+    assert walk(m, [8, 4, 7]) == 1
+    assert walk(m, [8, 4, 0]) == 3 and walk(m, [8, 0, 1, 4]) == 0
+    assert walk(m, [0, 2]) == 4
+    assert walk(m, [2, 4, 8]) == 1
+
+
 def test_bad_lengths():
     with pytest.raises(ValueError):
         recall(0)
     with pytest.raises(ValueError):
         streak(0)
+    with pytest.raises(ValueError):
+        blame(0)
 
 
 def test_lenient_ignores_an_absent_quote():
