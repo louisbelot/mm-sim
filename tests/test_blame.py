@@ -132,3 +132,20 @@ def test_a_one_sided_stick_invites_framing(split):
     _, _, _, (h1, _) = bl.clock(SMALL, GAMMA, split, (z, z, z), 3)
     assert frame.max() > bl.kinds(h1)[2, 0].max()
     assert frame.max() > 0
+
+
+def test_score_matches_the_clock(split):
+    code = (*tables(5), Z + 1)
+    s = bl.score(SMALL, GAMMA, split, 2, code)
+    res, _, _, _ = bl.clock(SMALL, GAMMA, split, code, 2)
+    assert s.gain == pytest.approx(res.gain, abs=1e-14)
+    assert s.excess >= max(s.gain, 0.0)
+    assert s.harsh == res.V2[3, 2, 2]
+
+
+def test_search_never_gets_worse(split):
+    code = bl.search(SMALL, GAMMA, split, 1, sweeps=2)
+    keys = [s.key() for s in code.path]
+    assert keys == sorted(keys, reverse=True)
+    assert bl.score(SMALL, GAMMA, split, 1, code.tables) == code.score
+    assert np.array_equal(code.W, code.W.T)
