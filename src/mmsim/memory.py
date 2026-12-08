@@ -81,21 +81,26 @@ def offers(game: Game, W, rival_b, rival_a):
     return d, ub, ua
 
 
-def improve(game: Game, gamma: float, V, quotes, mem: Memory = ONE):
+def menu(game: Game, gamma: float, V, quotes, mem: Memory = ONE):
     _, _, b2, a2 = quotes
     c1, _ = carry(game)
-    best = np.full(np.shape(V), -np.inf)
-    bid, ask = np.full(np.shape(V), np.inf), np.full(np.shape(V), np.inf)
     for c in range(9):
         W = gamma * V[mem.nxt[:, c]]
         d, ub, ua = offers(game, W, b2, a2)
         ub = np.where(mem.digit(b2, d) == c // 3, ub, -np.inf)
         ua = np.where(mem.digit(a2, d) == c % 3, ua, -np.inf)
         total = W + c1 + ub.max(axis=0) + ua.max(axis=0)
+        yield total, d[ub.argmax(axis=0), 0, 0, 0], d[ua.argmax(axis=0), 0, 0, 0]
+
+
+def improve(game: Game, gamma: float, V, quotes, mem: Memory = ONE):
+    best = np.full(np.shape(V), -np.inf)
+    bid, ask = np.full(np.shape(V), np.inf), np.full(np.shape(V), np.inf)
+    for total, b, a in menu(game, gamma, V, quotes, mem):
         better = total > best
         best = np.where(better, total, best)
-        bid = np.where(better, d[ub.argmax(axis=0), 0, 0, 0], bid)
-        ask = np.where(better, d[ua.argmax(axis=0), 0, 0, 0], ask)
+        bid = np.where(better, b, bid)
+        ask = np.where(better, a, ask)
     return best, bid, ask
 
 
