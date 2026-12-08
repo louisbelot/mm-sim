@@ -4355,3 +4355,95 @@ would let the stick be asymmetric, but the observable code cannot tell a
 rival undercut from one's own widening, so a maker could frame the rival.
 Then deep RL makers on the continuous-depth game (Cont and Xiong 2024) with
 the clock as an input.
+
+
+## 2026-12-08: a clock that blames, and PPO makers on continuous depths
+
+Two pieces. The duopoly clock now remembers who it thinks broke the equal
+quote, so the stick can be aimed at one maker. Then the deep RL part that had
+been waiting: two PPO makers with Gaussian policies over continuous depths,
+trained against each other.
+
+Blame clock (`recall.blame`, `blame.py`):
+
+- `suspect` reads each of the nine public codes as a verdict: the maker
+  strictly inside on some side and behind on none, or "mixed" when each maker
+  is inside on one side. `blame(L)` has 1 + 3L states (calm, punish 1,
+  punish 2, mixed). A suspect starts its own track from calm or mixed; inside
+  maker i's track only maker i being inside restarts it; after L steps the
+  memory is calm again. Absent quotes stay lenient.
+- `memory.menu` is the per-code inner loop of `improve`, now shared, so
+  `blame.motives` can return the best deviation for every code and `kinds`
+  can split a gain into level, undercut, frame and mixed.
+- A code is three tables: punisher bid depth P, deviator offset E >= 0 (the
+  deviator bids P + E, never inside), and an equal-quote table W for the
+  mixed track. 308 free entries; `search` is coordinate descent ranked by
+  worst gain, excess, then the deviator's value at the start of its stick.
+- First version used the fixed tight war on the mixed track. Its own 0.1158
+  gain then floored every code, and solve noise in that floor (1e-15) made
+  every tie-break comparison fail, so the search never moved. W is now
+  searched and the key rounds the gains to 1e-9.
+- Tried and dropped: letting the deviator best-respond inside its own stick
+  (subject to not being inside). It makes the stick soft and every gain
+  worse (0.20 to 1.08), which is Abreu's point: the deviator has to accept a
+  bad path, enforced by restarts.
+- A wrong shortcut caught by a test: the deviator's depth matters off the
+  path even when it gets no fills, because it caps how far the punisher can
+  widen before the deviator ends up inside. Offsets are not interchangeable.
+
+Results (A 140, k 1.5, phi 0.5, Q 5, gamma 0.99, tick 0.1, 6 sweeps):
+
+- Worst gain by L, blame against the best equal-quote code: 0.1056 / 0.0999
+  (1), 0.0965 / 0.0945 (2), 0.0810 / 0.0718 (5), 0.0396 / 0.0622 (10),
+  0.0327 / 0.0648 (20). Better only for long punishments; none holds.
+- Binding at L = 10 and 20: the punisher undercutting inside its own stick,
+  which the memory treats as part of the punishment.
+- Framing with constant sticks at L = 10: with a tie (E = 0) the cartel-phase
+  frame gain is -0.20 to +0.01; with the deviator one tick behind or absent
+  it is 0.49 to 0.93, while undercutting loses 0.25 to 0.66. The searched
+  codes put the deviator behind at only 15 to 23 of 121 inventory pairs. At
+  L = 20 an undercut from the cartel loses 0.148 and a frame gains 0.023.
+
+Continuous PPO duopoly (`duel.py`):
+
+- `Gaussian`: MLP mean for (bid depth, ask depth), state-free log std,
+  clipped to [0, reach] when quoted. `gradients` is the clipped surrogate for
+  it; a finite-difference test covers every parameter block.
+- `play` runs 32 episodes x 300 steps for both agents at once (vectorized
+  `step`, random start inventories), `train` updates both on every batch.
+  State: inventories, or inventories plus both last quotes. An equal-quote
+  clock does not carry over to continuous depths (no ties).
+- `table`/`report` evaluate the mean policy exactly on the inventory grid.
+  The first best response used the 0.01 grid and came out 0.15 to 0.73 below
+  the policy's own value: the learners quote exactly 0 in many states, which
+  no grid level matches. `learners.respond` now takes levels, and `report`
+  uses a 301-point grid plus every learned quote and a hair below each.
+- `simulate` plays the mean policies (Monte Carlo agrees with the exact
+  value to the third digit) and can force a one-tick undercut for the
+  impulse response.
+
+Results (8 runs, 2,000 iterations, about 25 minutes in parallel):
+
+- Nash at q = (0, 0) by tick: 3.026 / spread 0.250 (0.05), 2.999 / 0.175
+  (0.025), 2.927 / 0.113 (0.0125, exact). Shared cartel 7.882 / 1.350.
+- Learned values 1.51 to 2.23 per maker, all below Nash. Center spreads
+  0.076 to 0.103, which is where the continuous Nash spread is heading.
+  Best-response gains 0.60 to 0.93. Too much competition, not collusion.
+- Last quotes in the state: mean 1.871 against 1.780; the rival's reaction
+  to a forced undercut is at most 0.002 over 40 steps. Policy std collapsed
+  to about 0.005.
+
+Checks: suspect and blame transitions by hand, swap consistency for blame,
+stick mirror and limits, the war-everywhere clock equals the stationary war,
+motives against memory.deviation and a brute-force one-step deviation per
+code, score and search monotonicity; Gaussian density, PPO gradient by
+finite differences, simulator reward and fill rates against
+duopoly.advance, observation mirror, Monte Carlo against the chain, shock
+applied to one step only, one update raising the surrogate, respond on given
+levels. Full suite passes.
+
+Next: two-timescale learners (one maker updates slower) and an
+entropy floor in the duel, to see whether the Cont-Xiong supra-competitive
+spreads appear once one learner can react to the other; for the blame clock,
+a memory that also records the punisher's undercut during the stick, so the
+binding deviation becomes visible.
