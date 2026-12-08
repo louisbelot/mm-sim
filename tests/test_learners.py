@@ -65,6 +65,17 @@ def test_deviation_finds_profitable_moves():
     assert le.respond(SMALL, GAMMA, quotes, 1)[0][Q, Q] > V1[Q, Q]
 
 
+def test_respond_on_given_levels():
+    rng = np.random.default_rng(2)
+    quotes = random_quotes(SMALL, rng)
+    grid = du.depth(SMALL, np.arange(SMALL.J + 1))
+    V, bid, _ = le.respond(SMALL, GAMMA, quotes, 2)
+    W, wbid, _ = le.respond(SMALL, GAMMA, quotes, 2, levels=grid)
+    assert np.abs(V - W).max() < 1e-12 and np.array_equal(bid, wbid)
+    finer = np.unique(np.r_[0.0, grid, grid - 0.05])
+    assert (le.respond(SMALL, GAMMA, quotes, 2, levels=finer)[0] >= V - 1e-10).all()
+
+
 def test_lone_maker_is_the_cartel():
     game = replace(SMALL, Q=(3, 0))
     nash = le.markov(game, GAMMA)

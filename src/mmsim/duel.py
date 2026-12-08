@@ -293,8 +293,11 @@ class Report(NamedTuple):
 
 def report(game: Game, gamma: float, quotes) -> Report:
     V1, V2 = le.value(game, gamma, quotes)
-    B1 = le.respond(game, gamma, quotes, 1)[0]
-    B2 = le.respond(game, gamma, quotes, 2)[0]
+    seen = np.concatenate([x[np.isfinite(x)] for x in quotes])
+    grid = np.linspace(0.0, game.reach, 301)
+    levels = np.unique(np.maximum(np.r_[grid, seen, seen - 1e-9], 0.0))
+    B1 = le.respond(game, gamma, quotes, 1, levels=levels)[0]
+    B2 = le.respond(game, gamma, quotes, 2, levels=levels)[0]
     Q1, Q2 = game.Q
     b1, a1, b2, a2 = (x[Q1, Q2] for x in quotes)
     return Report(
