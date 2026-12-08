@@ -6139,6 +6139,194 @@ asymmetric tables and unequal limits are refused. The score's gain equals
 the clock's own gain, the search never accepts a worse score, and a search
 started at its own converged answer does not move.
 
+### A clock that remembers who broke the quote
+
+An equal-quote stick punishes both makers at once, which is why it fails.
+Abreu's (1988) simple strategy profiles use n + 1 paths instead: the
+cooperative path, and one punishment path per player that starts whenever
+that player deviates, including during its own punishment. The punisher is
+paid for carrying the stick out, and the deviator accepts its stick because
+leaving it starts it again.
+
+The makers here only see comparisons, not intentions. `recall.blame(L)` is
+the memory that does the best it can with them. The public code each step is
+one of nine (inside, level or behind on each side), and `recall.suspect`
+reads it as a verdict: the maker who is strictly inside on some side and
+behind on none broke the quote; a code where each maker is inside on one side
+is "mixed". The memory has 1 + 3L states: calm, L steps of punishing maker 1,
+L of punishing maker 2, and L of a mixed punishment for both. From calm or
+the mixed track a suspect starts its own track, and a mixed code starts the
+mixed track. Inside maker i's track the punisher may quote anything; only
+maker i being inside again restarts the track. After L steps the memory goes
+back to calm. As before, a side a maker cannot quote (at its inventory limit)
+counts as level.
+
+The trouble is that the same code has two stories. If maker 1 widens its ask,
+maker 2 is now inside on the ask, and the memory blames maker 2 exactly as it
+would if maker 2 had undercut. A maker can frame its rival, and whether that
+pays depends on how much the punisher's role is worth.
+
+`mmsim.blame` builds and scores such codes. `stick(game, P, E)` is the
+punishment of maker 2: the punisher bids P(q1, q2) ticks deep and the
+deviator bids P + E (E >= 0, so the deviator is never inside on the path),
+with asks from the inventory-mirrored state; the punishment of maker 1 is its
+transpose. The mixed track is an equal-quote table W from `penal.stick`.
+`clock` runs the shared cartel with these sticks on the blame memory and
+returns the one-shot deviation gain of every maker in every state, split by
+the code the deviation produces (`motives`), so a gain can be read as level,
+undercut, frame or mixed (`kinds`). `search` is coordinate descent over the
+three tables, 308 free entries, ranked as in `penal.search` by worst gain,
+then total excess, then the deviator's value at the start of its own stick.
+
+`examples/blame_clock.py` runs it on the same game as the penal codes (A 140,
+k 1.5, phi 0.5, Q 5, gamma 0.99, tick 0.1), starting from the tight war in
+every track, 6 sweeps at most (about an hour on 16 workers, cached in
+data/blame_clock.pkl). "equal" is the best equal-quote code from the
+previous section, "out" counts the inventory pairs where the searched stick
+puts the deviator behind the punisher (E > 0):
+
+| L  | war    | equal  | blame  | sweeps | out | binding deviation          |
+| -- | ------ | ------ | ------ | ------ | --- | -------------------------- |
+| 1  | 0.1158 | 0.0999 | 0.1056 | 5      | 15  | undercut by the punisher   |
+| 2  | 0.1158 | 0.0945 | 0.0965 | 6      | 23  | undercut by the deviator   |
+| 5  | 0.1158 | 0.0718 | 0.0810 | 6      | 17  | level move by the deviator |
+| 10 | 0.1158 | 0.0622 | 0.0396 | 6      | 15  | undercut by the punisher   |
+| 20 | 0.1158 | 0.0648 | 0.0327 | 6      | 17  | undercut by the punisher   |
+
+![Blame clock: deviation gain by punishment length, and undercut against frame gains for constant sticks](docs/blame_clock.png)
+
+Knowing whom to punish pays only once the punishment is long. At L = 10
+the blame code's worst gain is 0.040 against 0.062 for the best equal-quote
+code, and 0.033 against 0.065 at L = 20; at L of 5 or less the equal-quote
+code is better. Neither holds the shared cartel. The binding deviations at
+L = 10 and 20 are the punisher undercutting inside its own stick, which the
+memory cannot see: the punisher may quote anything while it punishes, so
+undercutting the deviator further is free, and what the search can do is
+make it worth little.
+
+The right panel is the framing problem in its plainest form. With constant
+sticks at L = 10, a tie (E = 0) keeps framing unprofitable in the cartel
+phase (-0.20 to +0.01), but as soon as the deviator is put behind the
+punisher by even one tick, being the punisher is worth so much that framing
+the rival pays 0.49 to 0.93, while undercutting becomes a bad idea (-0.25 to
+-0.66). The harsher the stick for the deviator, the more each maker wants to
+be the one holding it. The searched codes live with that by putting the
+deviator behind at only 15 to 23 of the 121 inventory pairs and tying
+elsewhere. Their gains by role and kind show the trade: at L = 20 an undercut
+from the cartel loses 0.148, but framing gains 0.023, and the binding gains
+are inside the sticks.
+
+This is the identification problem of Mailath, Matthews and Sekiguchi and of
+Sannikov and Skrzypacz in a market-making form: a public signal says the
+quote broke, and the best guess at who broke it is wrong whenever the other
+maker widened. Abreu's simple penal codes need to know the deviator, and the
+makers here can only guess.
+
+The checks: `suspect` names the maker inside on the nine codes; the blame
+memory walks calm, restart, advance and reset as specified, and its swap is
+the rival's view of every transition (`nxt[swap[s], 8 - c] = swap[nxt[s,
+c]]`). The stick for maker 1 is the transpose of the stick for maker 2, the
+deviator is never inside, limits remove the right sides, and malformed tables
+are refused. With the war everywhere the clock gives the stationary war's
+value in every state. `motives` agrees with `memory.deviation` and with a
+brute-force one-step deviation over every quote pair on the grid, grouped by
+the code it produces; `menu` replaced the inner loop of `memory.improve`
+without changing any existing result. The score matches the clock, and the
+search never accepts a worse score.
+
+### PPO makers on continuous depths
+
+Cont and Xiong (2024) train dealers with independent reinforcement learning
+on continuous spreads and find them settling above the competitive level.
+The learners above all quote on the tick grid. `mmsim.duel` drops the grid:
+two PPO agents with Gaussian policies over (bid depth, ask depth) learn at
+the same time on the duopoly flow (`duopoly.Game` fills, one order per step,
+strict priority to the tighter quote, ties split by `share`).
+
+- `Gaussian` is an MLP for the mean of the two depths with a state-free log
+  standard deviation; actions are clipped to [0, reach] when quoted and a
+  side at the inventory limit is withdrawn. `gradients` is the clipped PPO
+  surrogate for this policy, checked against finite differences.
+- `play` runs a batch of episodes for both agents at once (32 episodes of 300
+  steps, random starting inventories) and returns each agent's GAE batch;
+  `train` updates both learners on every batch. The state is the two
+  inventories, or the inventories plus both makers' last quotes
+  (`memory=True`), the continuous counterpart of the last-comparison memory.
+  An equal-quote clock does not carry over: with continuous depths two quotes
+  are never equal.
+- `table` reads the mean policy on the inventory grid and `report` evaluates
+  it exactly (the stationary chain), with the best response computed on a
+  0.01 grid. `simulate` plays the mean policies from q = (0, 0) and can force
+  maker 1 to undercut the rival by one tick for one step, for the
+  Calvano-style impulse response.
+
+`examples/duel.py` trains four seeds with each state, 2,000 iterations of 32
+episodes per run (about 25 minutes for all eight in parallel, cached in
+data/duel_2000.pkl), on the duopoly game (A 140, k 1.5, phi 0.5, Q 5,
+gamma 0.99, tick 0.05, which only matters for the grid references). The references come from the grid
+solvers: the stationary Nash (`learners.markov`) at three ticks and the shared
+cartel. Values are per maker from q = (0, 0); "exact" is the stationary chain
+for the learned mean policy, the two columns before it are Monte Carlo over
+2,000 paths of 1,200 steps; "center" is the learned inside spread at
+q = (0, 0) and "visited" the mean inside spread along the simulated paths.
+
+| reference         | value | inside spread at (0, 0) |
+| ----------------- | ----- | ----------------------- |
+| Nash, tick 0.05   | 3.026 | 0.250                   |
+| Nash, tick 0.025  | 2.999 | 0.175                   |
+| Nash, tick 0.0125 | 2.927 | 0.113                   |
+| shared cartel     | 7.882 | 1.350                   |
+
+| state       | seed | V1    | V2    | exact | center | visited | best-response gain |
+| ----------- | ---- | ----- | ----- | ----- | ------ | ------- | ------------------ |
+| inventories | 0    | 1.760 | 1.759 | 1.764 | 0.097  | 0.184   | 0.933              |
+| inventories | 1    | 1.514 | 1.850 | 1.530 | 0.076  | 0.188   | 0.681              |
+| inventories | 2    | 1.961 | 1.731 | 1.969 | 0.103  | 0.196   | 0.802              |
+| inventories | 3    | 1.929 | 1.735 | 1.921 | 0.088  | 0.190   | 0.601              |
+| last quotes | 0    | 1.914 | 2.228 |       |        | 0.223   |                    |
+| last quotes | 1    | 1.761 | 1.728 |       |        | 0.192   |                    |
+| last quotes | 2    | 1.721 | 1.780 |       |        | 0.191   |                    |
+| last quotes | 3    | 1.848 | 1.987 |       |        | 0.198   |                    |
+
+![Two PPO makers on continuous depths: training curves and what each maker earns](docs/duel.png)
+
+No tacit collusion here. Every learned maker earns less than the Nash
+value, 1.51 to 2.23 against 2.93, and nowhere near the shared cartel's 7.88.
+The Nash spread at the center shrinks with the tick (0.250, 0.175, 0.113)
+while the Nash value barely moves, so the continuous-depth Nash spread is
+near 0.1, and that is where the learned center spreads sit (0.076 to 0.103).
+The learners find the competitive spread at a flat book and lose the value
+elsewhere: their quotes are pinned at depth 0 over most of the region where
+a maker is short (it buys at the mid to get flat), and a best response
+computed on a 301-point grid plus the learned quotes gains 0.60 to 0.93 per
+maker. They are far from an equilibrium, in the direction of too much
+competition.
+
+Memory of the last quotes adds about 0.09 per maker on average (1.871 against
+1.780) and one seed reaches 2.23, but it does not buy punishment. After
+maker 1 is forced to undercut by one tick for one step, maker 2 moves its
+quotes by at most 0.002 over the next 40 steps, a few percent of the tick.
+The policies' standard deviations collapsed to about 0.005 by the end, so
+there is little exploration left to find a retaliation scheme even if one
+paid.
+
+Cont and Xiong report spreads above the competitive level in their dealer
+market; this setup does not reproduce that. It differs in ways that could
+matter: an inventory penalty that makes quoting at the mid attractive when
+short, a discrete-time flow with one order per step, and both learners
+updating on the same batch every iteration. Slowing one learner down
+(two-timescale updates) and giving the state a summary that makes punishment
+learnable are the next things to try.
+
+The checks: Gaussian log densities against the closed form, the PPO gradient
+against central finite differences on every parameter block, the simulator's
+mean reward and fill rates against `duopoly.advance` within 4 standard
+errors, the observation mirror for maker 2, limits removing the right side,
+Monte Carlo value of a fixed policy against the stationary chain within 4
+standard errors, the shock changing only the step it is applied to, one PPO
+update raising the batch surrogate, and `learners.respond` on given levels
+matching the grid version and never doing worse on a finer one.
+
 ## Install
 
 ```
