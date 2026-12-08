@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable
+from functools import partial
+from typing import NamedTuple
+
 import numpy as np
 
 from . import penal as pe
@@ -8,6 +12,7 @@ from .duopoly import Game, depth
 from .memory import evaluate, menu, mirror
 from .recall import Memory, blame, suspect
 
+Map = Callable[[Callable, Iterable], Iterable]
 KINDS = ("level", "undercut", "frame", "mixed")
 
 
@@ -72,3 +77,76 @@ def motives(game: Game, gamma: float, quotes, V1, V2, mem: Memory):
 def kinds(g: np.ndarray) -> np.ndarray:
     who = suspect(np.arange(9))
     return np.stack([g[who == k].max(axis=0) for k in range(4)])
+
+
+class Score(NamedTuple):
+    gain: float
+    excess: float
+    harsh: float
+
+    def key(self) -> tuple[float, float, float]:
+        return round(self.gain, 9), round(self.excess, 9), self.harsh
+
+
+def score(game: Game, gamma: float, coop, L: int, code) -> Score:
+    res, _, _, _ = clock(game, gamma, coop, code, L)
+    g = np.maximum(res.gain1, res.gain2)
+    Q = game.Q[0]
+    return Score(float(g.max()), float(np.maximum(g, 0.0).sum()), float(res.V2[L + 1, Q, Q]))
+
+
+class Code(NamedTuple):
+    P: np.ndarray
+    E: np.ndarray
+    W: np.ndarray
+    length: int
+    score: Score
+    path: list[Score]
+
+    @property
+    def tables(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        return self.P, self.E, self.W
+
+
+def cells(n: int) -> list[tuple[int, int, int]]:
+    return [(t, i, k) for t in (0, 1) for i in range(n) for k in range(n)] + [
+        (2, i, k) for i, k in pe.pairs(n)
+    ]
+
+
+def search(
+    game: Game,
+    gamma: float,
+    coop,
+    L: int,
+    start=None,
+    sweeps: int = 6,
+    pmap: Map = map,
+) -> Code:
+    n = 2 * game.Q[0] + 1
+    if start is None:
+        T = np.zeros((3, n, n), dtype=np.int64)
+    else:
+        T = np.stack([np.array(x, dtype=np.int64) for x in start])
+    f = partial(score, game, gamma, coop, L)
+    now = f(T)
+    path = [now]
+    levels = np.arange(game.J + 2)
+    for _ in range(sweeps):
+        moved = False
+        for t, i, k in cells(n):
+            tries = []
+            for v in levels[: game.J + 1 if t == 2 else None]:
+                x = T.copy()
+                x[t, i, k] = v
+                if t == 2:
+                    x[t, k, i] = v
+                tries.append(x)
+            scores = list(pmap(f, tries))
+            pick = min(range(len(tries)), key=lambda c: scores[c].key())
+            if scores[pick].key() < now.key():
+                T, now, moved = tries[pick], scores[pick], True
+        path.append(now)
+        if not moved:
+            break
+    return Code(*T, L, now, path)
