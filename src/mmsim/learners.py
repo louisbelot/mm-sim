@@ -141,14 +141,23 @@ def collusive(game: Game, gamma: float, tol: float = 1e-11, cap: int = 200_000) 
     raise RuntimeError(f"no fixed point in {cap} iterations")
 
 
-def respond(game: Game, gamma: float, quotes, who: int = 1, tol: float = 1e-11, cap: int = 200_000):
+def respond(
+    game: Game,
+    gamma: float,
+    quotes,
+    who: int = 1,
+    tol: float = 1e-11,
+    cap: int = 200_000,
+    levels: np.ndarray | None = None,
+):
     b1, a1, b2, a2 = quotes
     if who == 2:
         game = replace(game, Q=game.Q[::-1], share=1 - game.share)
         b2, a2 = b1.T, a1.T
     q1, q2 = game.grid()
     Q1 = game.Q[0]
-    d = depth(game, np.arange(game.J + 2))[:, None, None]
+    d = depth(game, np.arange(game.J + 2)) if levels is None else np.r_[levels, np.inf]
+    d = d[:, None, None]
     off = np.isinf(d)
     carry = game.drift(q1 + q2) * game.dt * q1 - game.phi * q1**2 * game.dt
     V = np.zeros(shape(game))
