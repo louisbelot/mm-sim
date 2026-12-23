@@ -115,4 +115,4 @@ if __name__ == "__main__":
     print(
         f"pooled log-slope {pooled.beta:.3f} (se {pooled.beta / pooled.t:.3f}), {pooled.n} windows"
     )
-    chart(out, pooled, ROOT / "docs" / "ofi.png")
+    chart(out, pooled, ROOT / "docs" / "img" / "ofi.png")

@@ -95,6 +95,6 @@ right.set_xlabel("dollars per market")
 right.set_title("Who pays the informed traders", loc="left")
 
 fig.tight_layout()
-path = Path(__file__).resolve().parent.parent / "docs" / "prediction_markets.png"
+path = Path(__file__).resolve().parent.parent / "docs" / "img" / "prediction_markets.png"
 fig.savefig(path, dpi=160, facecolor=SURFACE)
 print(f"wrote {path}")

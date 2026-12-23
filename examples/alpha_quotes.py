@@ -183,4 +183,4 @@ if __name__ == "__main__":
                 f"{s:6s}  {nm:9s} {per[0]:6.3f} ({se:5.3f}) {per[2]:8.3f} {per[3]:8.3f}"
                 f" {per[4]:9.3f} {dollars:10.1f} {vol:7.0f}"
             )
-    chart(rows, out, ROOT / "docs" / "alpha_quotes.png")
+    chart(rows, out, ROOT / "docs" / "img" / "alpha_quotes.png")

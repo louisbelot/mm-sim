@@ -155,6 +155,6 @@ if learned:
     right.legend(loc="center left", frameon=False, labelcolor=INK)
 
 fig.tight_layout()
-out = Path(__file__).resolve().parent.parent / "docs" / "robust_mm.png"
+out = Path(__file__).resolve().parent.parent / "docs" / "img" / "robust_mm.png"
 fig.savefig(out, dpi=150, facecolor=SURFACE)
 print(f"wrote {out}")

@@ -104,4 +104,4 @@ if __name__ == "__main__":
                 f"{market:16s} {n:17s} {d.mean():6.2f} {d.std(ddof=1) / np.sqrt(len(d)):5.2f}"
                 f" {d.std(ddof=1):6.2f} {p5:6.1f} {p50:6.1f} {p95:6.1f} {np.mean(d < 0):6.2f}"
             )
-    chart(ROOT / "docs" / "strategies.png", names, res)
+    chart(ROOT / "docs" / "img" / "strategies.png", names, res)

@@ -140,6 +140,6 @@ right.set_ylabel("LP hedged P&L per day ($)")
 right.set_title("Best fee tier depends on the quoter next to the pool", loc="left")
 
 fig.tight_layout()
-path = Path(__file__).resolve().parent.parent / "docs" / "amm_lvr.png"
+path = Path(__file__).resolve().parent.parent / "docs" / "img" / "amm_lvr.png"
 fig.savefig(path, dpi=160, facecolor=SURFACE)
 print(f"\nwrote {path}")

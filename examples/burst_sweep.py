@@ -160,7 +160,7 @@ def main():
             f"{n:27s} {d0:6.2f} {d3:5.2f} {cells}  {mean(res[n], 'fills')[0]:5.0f}"
             f"  {mean(res[n], 'absq')[0]:6.2f}"
         )
-    chart(res, sols, Path(__file__).resolve().parent.parent / "docs" / "burst_sweep.png")
+    chart(res, sols, Path(__file__).resolve().parent.parent / "docs" / "img" / "burst_sweep.png")
 
 
 if __name__ == "__main__":

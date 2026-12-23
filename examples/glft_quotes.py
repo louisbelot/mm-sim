@@ -73,7 +73,7 @@ right.set_ylabel("mid minus bid (ticks)")
 right.set_title("Bid quote through the session", loc="left", color=INK)
 
 fig.tight_layout()
-out = Path(__file__).resolve().parent.parent / "docs" / "glft_quotes.png"
+out = Path(__file__).resolve().parent.parent / "docs" / "img" / "glft_quotes.png"
 fig.savefig(out, dpi=150, facecolor=SURFACE)
 print(f"wrote {out}")
 

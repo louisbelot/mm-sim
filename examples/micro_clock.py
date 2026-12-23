@@ -240,4 +240,4 @@ if __name__ == "__main__":
     print("symbol  " + "".join(f"{st:>16s}" for st in STATES))
     for o in out:
         print(f"{o[0]:6s}  " + "".join(f"{a:7.2f} {b:8.2f}" for a, b in o[6].values()))
-    chart(out, ROOT / "docs" / "micro_clock.png")
+    chart(out, ROOT / "docs" / "img" / "micro_clock.png")

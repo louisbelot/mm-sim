@@ -235,4 +235,4 @@ if __name__ == "__main__":
     for s, _, _, _, r, _ in out:
         for k in (*KEYS, "linear"):
             print(f"{s:6s}  {label(k):21s}  " + "".join(f"{r[k, h]:9.3f}" for h in HORIZONS))
-    chart(out, ROOT / "docs" / "micro_state.png")
+    chart(out, ROOT / "docs" / "img" / "micro_state.png")

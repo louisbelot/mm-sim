@@ -275,7 +275,7 @@ if __name__ == "__main__":
                 return out
 
             slices.append((grid, cached(f"slice3_{j}", cut)))
-        chart(rows, slices, ROOT / "docs" / "agent_smm.png")
+        chart(rows, slices, ROOT / "docs" / "img" / "agent_smm.png")
 
         print("\nsign acf at lag 1 after merging same-side prints closer than (seconds)")
         print("market          " + "".join(f"{w:>8g}" for w in WITHIN))

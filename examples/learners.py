@@ -185,6 +185,6 @@ if __name__ == "__main__":
                 f" {r['v1'].mean():.3f} (nash {r['nash1']:.3f}), second {r['v2'].mean():.3f}"
                 f" (nash {r['nash2']:.3f})"
             )
-    out = Path(__file__).resolve().parent.parent / "docs" / "learners.png"
+    out = Path(__file__).resolve().parent.parent / "docs" / "img" / "learners.png"
     draw(rows, out)
     print(f"wrote {out}")

@@ -195,4 +195,4 @@ if __name__ == "__main__":
         out = {k: summarize(list(v)) for k, v in jobs.items()}
     table("real flow by symbol", out)
     touch = {symbol: out["join the touch", symbol] for symbol in SYMBOLS}
-    chart(first, c, touch, ROOT / "docs" / "itch_replay.png")
+    chart(first, c, touch, ROOT / "docs" / "img" / "itch_replay.png")

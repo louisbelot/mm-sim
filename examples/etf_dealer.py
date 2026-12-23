@@ -175,6 +175,6 @@ right.set_ylabel("mean daily P&L ($)")
 right.set_title("Hedging buys both: more spread, less risk", color=INK, fontsize=10)
 
 fig.tight_layout()
-out = ROOT / "docs" / "etf_dealer.png"
+out = ROOT / "docs" / "img" / "etf_dealer.png"
 fig.savefig(out, dpi=150, facecolor=SURFACE)
 print(f"\nwrote {out}")

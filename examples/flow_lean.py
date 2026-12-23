@@ -200,7 +200,7 @@ def main():
     right.legend(loc="upper center", ncol=2, frameon=False, labelcolor=INK, fontsize=9)
 
     fig.tight_layout()
-    out = Path(__file__).resolve().parent.parent / "docs" / "flow_lean.png"
+    out = Path(__file__).resolve().parent.parent / "docs" / "img" / "flow_lean.png"
     fig.savefig(out, dpi=150, facecolor=SURFACE)
     print(f"wrote {out}")
 

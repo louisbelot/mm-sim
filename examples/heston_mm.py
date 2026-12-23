@@ -169,4 +169,4 @@ if __name__ == "__main__":
             a.spines[side].set_visible(False)
         a.tick_params(colors=MUTED)
     fig.tight_layout()
-    fig.savefig(ROOT / "docs" / "heston_mm.png", dpi=150)
+    fig.savefig(ROOT / "docs" / "img" / "heston_mm.png", dpi=150)

@@ -77,7 +77,7 @@ right.set_ylabel(f"paths (of {N:,})")
 right.set_title("Profit distribution, gamma = 0.1", loc="left", color=INK)
 
 fig.tight_layout()
-out = Path(__file__).resolve().parent.parent / "docs" / "as_replication.png"
+out = Path(__file__).resolve().parent.parent / "docs" / "img" / "as_replication.png"
 out.parent.mkdir(exist_ok=True)
 fig.savefig(out, dpi=150, facecolor=SURFACE)
 print(f"wrote {out}")

@@ -160,7 +160,7 @@ if __name__ == "__main__":
             f" {r['gain'].mean():5.2f} +-{r['gain'].std():4.2f} {r['half'].mean():6.3f}"
             f" {r['gap'].mean():7.3f} {(r['pays'] > 0).mean():13.2f} {react:+9.3f}"
         )
-    out = Path(__file__).resolve().parent.parent / "docs" / "memory_learners.png"
+    out = Path(__file__).resolve().parent.parent / "docs" / "img" / "memory_learners.png"
     if "--quick" not in sys.argv:
         draw(rows, out)
         print(f"wrote {out}")

@@ -274,5 +274,5 @@ if __name__ == "__main__":
                     f"   {h[0]:6.2f} ({h[1]:.2f})   {diff[0]:6.2f} ({diff[1]:.2f})"
                 )
 
-    chart(resp, fits, paths, costs, lean, ROOT / "docs" / "stealth.png")
+    chart(resp, fits, paths, costs, lean, ROOT / "docs" / "img" / "stealth.png")
     print(f"\ndone in {time.perf_counter() - t0:.0f} s")

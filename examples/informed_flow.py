@@ -162,7 +162,7 @@ def main():
     right.legend(loc="lower left", frameon=False, labelcolor=ink)
 
     fig.tight_layout()
-    out = Path(__file__).resolve().parent.parent / "docs" / "informed_flow.png"
+    out = Path(__file__).resolve().parent.parent / "docs" / "img" / "informed_flow.png"
     fig.savefig(out, dpi=150, facecolor=surface)
     print(f"wrote {out}")
 

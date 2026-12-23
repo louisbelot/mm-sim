@@ -166,4 +166,4 @@ if __name__ == "__main__":
         out = collect(pool)
     rule_table(out)
     curves = cause_table(out)
-    chart(out, curves, ROOT / "docs" / "fill_quality.png")
+    chart(out, curves, ROOT / "docs" / "img" / "fill_quality.png")

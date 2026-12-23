@@ -112,6 +112,6 @@ right.set_title("What ignoring correlation costs", color=INK, fontsize=10)
 right.legend(frameon=False, fontsize=8, loc="lower left")
 
 fig.tight_layout()
-out = Path(__file__).resolve().parents[1] / "docs" / "multi_asset.png"
+out = Path(__file__).resolve().parents[1] / "docs" / "img" / "multi_asset.png"
 fig.savefig(out, dpi=150, facecolor=SURFACE)
 print(f"\nwrote {out}")

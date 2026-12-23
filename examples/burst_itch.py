@@ -191,4 +191,4 @@ if __name__ == "__main__":
     with np.errstate(invalid="ignore"):
         out = {k: summarize(v) for k, v in rows.items()}
     report(fits, sols, rows, out)
-    chart(rows, out, ROOT / "docs" / "burst_itch.png")
+    chart(rows, out, ROOT / "docs" / "img" / "burst_itch.png")

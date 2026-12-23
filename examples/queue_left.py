@@ -203,6 +203,6 @@ if __name__ == "__main__":
         for world in WORLDS:
             probes, snaps = run(pool, world, n)
             fits[world] = report(world, probes, snaps)
-        chart(fits, ROOT / "docs" / "queue_left.png")
+        chart(fits, ROOT / "docs" / "img" / "queue_left.png")
         boundaries(fits)
         rules(pool, fits, int(sys.argv[2]) if len(sys.argv) > 2 else 2000)

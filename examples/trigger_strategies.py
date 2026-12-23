@@ -169,6 +169,6 @@ if __name__ == "__main__":
             f"  gamma {gamma:.2f}: shared cartel ({v:.2f}) on path {gc:+.4f}, in punishment"
             f" {gp:+.6f}; best markup held {best:.2f} (nash eps {eps:.4f})"
         )
-    out = Path(__file__).resolve().parent.parent / "docs" / "trigger_strategies.png"
+    out = Path(__file__).resolve().parent.parent / "docs" / "img" / "trigger_strategies.png"
     draw(rows, out)
     print(f"wrote {out}")

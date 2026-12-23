@@ -177,7 +177,7 @@ def main():
     )
 
     fig.tight_layout()
-    out = Path(__file__).resolve().parent.parent / "docs" / "queue_value.png"
+    out = Path(__file__).resolve().parent.parent / "docs" / "img" / "queue_value.png"
     fig.savefig(out, dpi=150, facecolor=SURFACE)
     print(f"wrote {out}")
 

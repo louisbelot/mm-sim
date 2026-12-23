@@ -133,4 +133,4 @@ if __name__ == "__main__":
             print(f"{s:6s} {nm:9s} | " + " | ".join(cells))
     with open(ROOT / "data" / "signal_latency.pickle", "wb") as f:
         pickle.dump((edges, rows), f)
-    chart(edges, rows, ROOT / "docs" / "signal_latency.png")
+    chart(edges, rows, ROOT / "docs" / "img" / "signal_latency.png")

@@ -92,4 +92,4 @@ for a in (ax, bx):
     a.grid(color=GRID, lw=0.6)
     a.spines[["top", "right"]].set_visible(False)
 fig.tight_layout()
-fig.savefig(ROOT / "docs" / "stale_nav.png", dpi=150)
+fig.savefig(ROOT / "docs" / "img" / "stale_nav.png", dpi=150)

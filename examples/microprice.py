@@ -166,4 +166,4 @@ if __name__ == "__main__":
     for symbol, _, _, _, calib in out:
         cells = [f"{calib[k][0]:5.2f} ({calib[k][1]:.2f})" for k in (*MOVES, "G1")]
         print(f"{symbol:6s}  " + "  ".join(f"{c:13s}" for c in cells))
-    chart(out, ROOT / "docs" / "microprice.png")
+    chart(out, ROOT / "docs" / "img" / "microprice.png")

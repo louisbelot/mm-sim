@@ -163,6 +163,6 @@ if __name__ == "__main__":
     right.set_yticks(range(-span, span + 1, 2))
 
     fig.tight_layout()
-    out = Path(__file__).resolve().parent.parent / "docs" / "duopoly.png"
+    out = Path(__file__).resolve().parent.parent / "docs" / "img" / "duopoly.png"
     fig.savefig(out, dpi=150, facecolor=SURFACE)
     print(f"wrote {out}")

@@ -202,4 +202,5 @@ if __name__ == "__main__":
             adverse[symbol] = {"tape": real[2], "queue-reactive": plain[2], "+ 3 kernels": hot[2]}
         table("every symbol, 3 kernels, 12 sessions a row", by)
 
-    chart(resid, {k: v[2] for k, v in stats.items()}, adverse, ROOT / "docs" / "order_memory.png")
+    out = ROOT / "docs" / "img" / "order_memory.png"
+    chart(resid, {k: v[2] for k, v in stats.items()}, adverse, out)

@@ -306,5 +306,5 @@ if __name__ == "__main__":
                 f"{(p[:, t < START] > 0.5).mean():.1%} of the time"
             )
 
-    chart(resp, fit, (labels, pred, real), table, paths, ROOT / "docs" / "execution.png")
+    chart(resp, fit, (labels, pred, real), table, paths, ROOT / "docs" / "img" / "execution.png")
     print(f"\ndone in {time.perf_counter() - t0:.0f} s")

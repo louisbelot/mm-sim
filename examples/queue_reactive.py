@@ -213,5 +213,5 @@ if __name__ == "__main__":
 
         model = [q for qs in pool.map(sample_queue, [(FIRST, s) for s in SEEDS]) for q in qs]
     sampled = f.queues[:, 0]
-    path = ROOT / "docs" / "queue_reactive.png"
+    path = ROOT / "docs" / "img" / "queue_reactive.png"
     chart(FIRST, f, sampled[sampled > 0], np.array(model), ladder, path)

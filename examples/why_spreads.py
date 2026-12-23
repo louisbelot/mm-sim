@@ -122,6 +122,6 @@ d.set_title("Kyle: information left in the insider's hands", loc="left", color=I
 d.legend(loc="upper right", frameon=False, labelcolor=INK)
 
 fig.tight_layout()
-out = Path(__file__).resolve().parent.parent / "docs" / "why_spreads.png"
+out = Path(__file__).resolve().parent.parent / "docs" / "img" / "why_spreads.png"
 fig.savefig(out, dpi=150, facecolor=SURFACE)
 print(f"wrote {out}")

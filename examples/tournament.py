@@ -121,4 +121,4 @@ if __name__ == "__main__":
     with ProcessPoolExecutor() as pool:
         table("Poisson flow", poisson, hk, kappa, pool)
         rows = table("Hawkes flow", hawkes, hk, kappa, pool)
-    chart(rows, Path(__file__).resolve().parents[1] / "docs" / "tournament.png")
+    chart(rows, Path(__file__).resolve().parents[1] / "docs" / "img" / "tournament.png")

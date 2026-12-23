@@ -235,5 +235,5 @@ if __name__ == "__main__":
 
     seed = next(s for s, r in zip(SEEDS, base["none"], strict=True) if r.drop >= 80)
     traces = {name: trace(rule, seed) for name, rule in RULES.items()}
-    chart(ROOT / "docs" / "flash_crash.png", by_rate, parts, limits, traces)
+    chart(ROOT / "docs" / "img" / "flash_crash.png", by_rate, parts, limits, traces)
     print(f"\nseed {seed} traced; {time.perf_counter() - t0:.0f} s")

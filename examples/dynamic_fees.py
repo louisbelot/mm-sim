@@ -196,6 +196,6 @@ bottom.set_xlabel("hour")
 bottom.set_xlim(0, 24)
 bottom.set_ylim(0, hi * 1e4 * 1.3)
 
-path = Path(__file__).resolve().parent.parent / "docs" / "dynamic_fees.png"
+path = Path(__file__).resolve().parent.parent / "docs" / "img" / "dynamic_fees.png"
 fig.savefig(path, dpi=160, facecolor=SURFACE)
 print(f"\nwrote {path}")

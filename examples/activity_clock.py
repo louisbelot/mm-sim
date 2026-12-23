@@ -223,4 +223,4 @@ if __name__ == "__main__":
                 f" {out['peers'][2]:7.3f}"
             )
 
-    chart(f, by_session, by_symbol, ROOT / "docs" / "activity_clock.png")
+    chart(f, by_session, by_symbol, ROOT / "docs" / "img" / "activity_clock.png")

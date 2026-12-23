@@ -115,4 +115,4 @@ if __name__ == "__main__":
             f"{s:6s}  {name(cut):9s} {per[0]:6.3f} ({se:5.3f}) {per[2]:8.3f} {per[3]:8.3f}"
             f" {per[4]:9.3f} {dollars:10.1f} {vol:7.0f}"
         )
-    chart(out, ROOT / "docs" / "micro_quotes.png")
+    chart(out, ROOT / "docs" / "img" / "micro_quotes.png")

@@ -164,6 +164,6 @@ if __name__ == "__main__":
     right.set_title("What each learned maker earns", loc="left", color=INK)
 
     fig.tight_layout()
-    path = ROOT / "docs" / "duel.png"
+    path = ROOT / "docs" / "img" / "duel.png"
     fig.savefig(path, dpi=150, facecolor=SURFACE)
     print(f"wrote {path}")

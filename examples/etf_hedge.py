@@ -151,6 +151,6 @@ right.set_title("Who moves first: lead-lag on the tick tape", color=INK, fontsiz
 right.legend(frameon=False, fontsize=8)
 
 fig.tight_layout()
-out = ROOT / "docs" / "etf_hedge.png"
+out = ROOT / "docs" / "img" / "etf_hedge.png"
 fig.savefig(out, dpi=150, facecolor=SURFACE)
 print(f"\nwrote {out}")

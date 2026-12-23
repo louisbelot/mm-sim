@@ -255,5 +255,5 @@ if __name__ == "__main__":
                 f"  {m[3]:7.2f}  {m[4]:9.2f}"
             )
 
-    chart(trace, posterior, waits, table, ROOT / "docs" / "toxic_bursts.png")
+    chart(trace, posterior, waits, table, ROOT / "docs" / "img" / "toxic_bursts.png")
     print(f"\ndone in {time.perf_counter() - t0:.0f} s")

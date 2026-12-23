@@ -147,4 +147,4 @@ if __name__ == "__main__":
     for s in SYMBOLS:
         d = (np.array(rows[s, "cjp depth"])[:, 0] - np.array(rows[s, "micro 0.0"])[:, 0]) / 100
         print(f"{s:6s}  {d.mean():8.1f} ({2 * d.std(ddof=1) / np.sqrt(len(d)):6.1f})")
-    chart(rows, out, ROOT / "docs" / "depth_quotes.png")
+    chart(rows, out, ROOT / "docs" / "img" / "depth_quotes.png")

@@ -88,4 +88,4 @@ if __name__ == "__main__":
     b.set_title("each symbol with its own zeta fit", color=INK, fontsize=10)
     b.legend(frameon=False, labelcolor=INK, loc="lower left", ncols=2, fontsize=8)
     fig.tight_layout()
-    fig.savefig(ROOT / "docs" / "order_sizes.png", dpi=160, facecolor=SURFACE)
+    fig.savefig(ROOT / "docs" / "img" / "order_sizes.png", dpi=160, facecolor=SURFACE)

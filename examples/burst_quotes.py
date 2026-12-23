@@ -151,7 +151,7 @@ def main():
     for f, b, a in surf[::10]:
         cells = "  ".join(f"q{q:+d} {-b[Q + q]:+.2f} / {a[Q + q]:+.2f}" for q in (-2, 0, 2))
         print(f"  forecast {f:+.2f}: {cells}")
-    chart(res, surf, Path(__file__).resolve().parent.parent / "docs" / "burst_quotes.png")
+    chart(res, surf, Path(__file__).resolve().parent.parent / "docs" / "img" / "burst_quotes.png")
 
 
 def chart(res, surf, path):

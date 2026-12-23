@@ -186,6 +186,6 @@ if __name__ == "__main__":
             f" {area.mean():6.2f} {np.median(last):5.0f}"
         )
     if not QUICK:
-        out = ROOT / "docs" / "long_memory.png"
+        out = ROOT / "docs" / "img" / "long_memory.png"
         draw(base, rows, out)
         print(f"wrote {out}")

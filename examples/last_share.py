@@ -175,5 +175,5 @@ if __name__ == "__main__":
     with ProcessPoolExecutor() as pool:
         out = simulate(pool)
         sim_table(out)
-        chart(out, ROOT / "docs" / "last_share.png")
+        chart(out, ROOT / "docs" / "img" / "last_share.png")
         itch(pool)

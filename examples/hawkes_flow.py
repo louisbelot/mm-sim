@@ -177,7 +177,7 @@ def main():
     right.legend(loc="lower left", frameon=False, labelcolor=INK)
 
     fig.tight_layout()
-    out = Path(__file__).resolve().parent.parent / "docs" / "hawkes_flow.png"
+    out = Path(__file__).resolve().parent.parent / "docs" / "img" / "hawkes_flow.png"
     fig.savefig(out, dpi=150, facecolor=SURFACE)
     print(f"wrote {out}")
 

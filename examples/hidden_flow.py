@@ -145,6 +145,6 @@ if __name__ == "__main__":
     right.legend(loc="upper left", frameon=False)
 
     fig.tight_layout()
-    out = Path(__file__).resolve().parent.parent / "docs" / "hidden_flow.png"
+    out = Path(__file__).resolve().parent.parent / "docs" / "img" / "hidden_flow.png"
     fig.savefig(out, dpi=150, facecolor=SURFACE)
     print(f"wrote {out}")

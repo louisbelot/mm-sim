@@ -153,7 +153,7 @@ def main():
     right.legend(loc="upper right", frameon=False, labelcolor=INK, title="latency")
 
     fig.tight_layout()
-    out = Path(__file__).resolve().parent.parent / "docs" / "latency_cost.png"
+    out = Path(__file__).resolve().parent.parent / "docs" / "img" / "latency_cost.png"
     fig.savefig(out, dpi=150, facecolor=SURFACE)
     print(f"wrote {out}")
 

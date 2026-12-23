@@ -183,7 +183,7 @@ def main():
     b.set_title("Lean strength and form", loc="left", color=INK, fontsize=10)
     b.legend(frameon=False, labelcolor=INK, fontsize=8, loc="lower right")
     fig.tight_layout()
-    out = Path(__file__).resolve().parent.parent / "docs" / "fill_kappa.png"
+    out = Path(__file__).resolve().parent.parent / "docs" / "img" / "fill_kappa.png"
     fig.savefig(out, dpi=150, facecolor=SURFACE)
     print(f"wrote {out}")
 

@@ -86,7 +86,7 @@ def main():
     )
     ax.legend(loc="lower right", frameon=False, labelcolor=ink)
     fig.tight_layout()
-    out = Path(__file__).resolve().parent.parent / "docs" / "cst_sessions.png"
+    out = Path(__file__).resolve().parent.parent / "docs" / "img" / "cst_sessions.png"
     fig.savefig(out, dpi=150, facecolor=surface)
     print(f"wrote {out}")
 

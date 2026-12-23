@@ -265,6 +265,6 @@ if __name__ == "__main__":
         refs,
         agents[0].policy,
         Model(SIGMA, A, K, best_gl[0], Q),
-        ROOT / "docs" / "rl_market_maker.png",
+        ROOT / "docs" / "img" / "rl_market_maker.png",
     )
     print(f"\ndone in {time.perf_counter() - t0:.0f} s")

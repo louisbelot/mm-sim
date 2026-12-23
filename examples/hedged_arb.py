@@ -129,6 +129,6 @@ right.set_title("Fixed blocks leave arbitrageurs less", color=INK, fontsize=10)
 right.legend(frameon=False, fontsize=8, loc="lower left")
 
 fig.tight_layout()
-out = Path(__file__).resolve().parents[1] / "docs" / "hedged_arb.png"
+out = Path(__file__).resolve().parents[1] / "docs" / "img" / "hedged_arb.png"
 fig.savefig(out, dpi=150, facecolor=SURFACE)
 print(f"\nwrote {out}")

@@ -129,6 +129,6 @@ more = inv.get_legend_handles_labels()
 right.legend(lines[0] + more[0], lines[1] + more[1], loc="lower left", frameon=False)
 
 fig.tight_layout()
-out = Path(__file__).resolve().parent.parent / "docs" / "regime_mm.png"
+out = Path(__file__).resolve().parent.parent / "docs" / "img" / "regime_mm.png"
 fig.savefig(out, dpi=150, facecolor=SURFACE)
 print(f"wrote {out}")

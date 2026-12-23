@@ -128,7 +128,7 @@ def main():
             f"{name:10s}  {b:8.2f}  {tw:9.1%}   {cw[0]:7.1f} ({cw[1]:4.1f})   "
             f"{ca[0]:7.1f} ({ca[1]:4.1f})"
         )
-    chart(res, Path(__file__).resolve().parent.parent / "docs" / "drift_attribution.png")
+    chart(res, Path(__file__).resolve().parent.parent / "docs" / "img" / "drift_attribution.png")
 
 
 def chart(res, path):

@@ -138,6 +138,6 @@ right.set_ylim(0, 0.52)
 right.set_title("How fast each maker gets there", loc="left")
 right.legend(frameon=False, loc="upper right", fontsize=9)
 
-path = Path(__file__).resolve().parent.parent / "docs" / "signal_markets.png"
+path = Path(__file__).resolve().parent.parent / "docs" / "img" / "signal_markets.png"
 fig.savefig(path, dpi=160, facecolor=SURFACE)
 print(f"\nwrote {path}")

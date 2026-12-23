@@ -219,4 +219,4 @@ a.set_ylabel("sd of delta + gamma P&L ($k)")
 a.set_title("how often to delta hedge", color=INK, fontsize=9.5)
 
 fig.tight_layout()
-fig.savefig(ROOT / "docs" / "options_mm.png", dpi=150, facecolor=SURFACE)
+fig.savefig(ROOT / "docs" / "img" / "options_mm.png", dpi=150, facecolor=SURFACE)

@@ -229,5 +229,5 @@ if __name__ == "__main__":
                     f"{T:<6g} {name:11s} {' '.join(map(str, lots)):24s} {pred:+6.3f}"
                     f" {paid.mean() / X:6.3f}  {m:+.3f} ({se:.3f})  {np.mean(got < X):.4f}"
                 )
-    chart(depth, ow, ask, gone, rho_e, table, ROOT / "docs" / "short_execution.png")
+    chart(depth, ow, ask, gone, rho_e, table, ROOT / "docs" / "img" / "short_execution.png")
     print(f"\n{time.perf_counter() - t0:.0f} s")

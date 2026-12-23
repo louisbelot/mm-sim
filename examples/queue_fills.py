@@ -164,4 +164,4 @@ if __name__ == "__main__":
     with ProcessPoolExecutor() as pool:
         out = collect(pool)
     curves = tables(out)
-    chart(curves, ROOT / "docs" / "queue_fills.png")
+    chart(curves, ROOT / "docs" / "img" / "queue_fills.png")

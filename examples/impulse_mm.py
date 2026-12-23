@@ -423,7 +423,7 @@ def main():
     m = sols["deep hot", "impulse 0.02"]
     print()
     print("queue value at q = 0, deep hot, cost 0.02:", np.round(m.queue_value(0), 3))
-    path = Path(__file__).resolve().parent.parent / "docs" / "impulse_mm.png"
+    path = Path(__file__).resolve().parent.parent / "docs" / "img" / "impulse_mm.png"
     chart(rows, m, path)
 
 

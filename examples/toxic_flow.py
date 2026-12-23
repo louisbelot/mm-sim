@@ -233,6 +233,6 @@ if __name__ == "__main__":
     right.legend(loc="lower right", frameon=False)
 
     fig.tight_layout()
-    out = ROOT / "docs" / "toxic_flow.png"
+    out = ROOT / "docs" / "img" / "toxic_flow.png"
     fig.savefig(out, dpi=150, facecolor=SURFACE)
     print(f"wrote {out}")

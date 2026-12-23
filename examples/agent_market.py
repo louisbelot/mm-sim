@@ -159,5 +159,5 @@ if __name__ == "__main__":
         for symbol, f in zip(REAL, pool.map(real, REAL), strict=True):
             rows[symbol] = f._asdict()
         table(rows)
-        chart(rows, ROOT / "docs" / "agent_market.png")
+        chart(rows, ROOT / "docs" / "img" / "agent_market.png")
         makers(pool)

@@ -161,6 +161,6 @@ if __name__ == "__main__":
     right.legend(loc="upper right", frameon=False)
 
     fig.tight_layout()
-    path = ROOT / "docs" / "blame_clock.png"
+    path = ROOT / "docs" / "img" / "blame_clock.png"
     fig.savefig(path, dpi=150, facecolor=SURFACE)
     print(f"wrote {path}")

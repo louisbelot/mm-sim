@@ -125,4 +125,4 @@ if __name__ == "__main__":
     for s, _, _, r in out:
         for h in ("10 s", "2 moves"):
             print(f"{s:6s}  {h:8s} " + "".join(f"{r[k, h]:11.3f}" for k in (*KINDS, "linear")))
-    chart(out, ROOT / "docs" / "micro_memory.png")
+    chart(out, ROOT / "docs" / "img" / "micro_memory.png")

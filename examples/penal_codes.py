@@ -139,6 +139,6 @@ if __name__ == "__main__":
     fig.colorbar(im, ax=right, fraction=0.046, pad=0.04)
 
     fig.tight_layout()
-    path = ROOT / "docs" / "penal_codes.png"
+    path = ROOT / "docs" / "img" / "penal_codes.png"
     fig.savefig(path, dpi=150, facecolor=SURFACE)
     print(f"wrote {path}")

@@ -236,5 +236,5 @@ if __name__ == "__main__":
             probes, snaps = run(pool, world, n)
             qv, edge = report(world, probes, snaps)
             fits[world] = (qv, edge, snaps)
-        chart(fits, ROOT / "docs" / "queue_chain.png")
+        chart(fits, ROOT / "docs" / "img" / "queue_chain.png")
         rules(pool, {w: f[0] for w, f in fits.items()}, 2000)

@@ -274,4 +274,4 @@ if __name__ == "__main__":
     print()
     print("share of 10 s test points with no renewal forecast (age past every training sojourn)")
     print("  ".join(f"{o[0]} {o[5]:.4f}" for o in out))
-    chart(out, ROOT / "docs" / "micro_path.png")
+    chart(out, ROOT / "docs" / "img" / "micro_path.png")

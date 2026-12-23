@@ -174,4 +174,4 @@ if __name__ == "__main__":
     print("\nadverse term (ticks per hour)")
     for name in bots:
         print(f"{name:19s}" + "".join(f"{raw[name][s][:, 2].mean():21.2f}" for s in SCENARIOS))
-    chart(table, ROOT / "docs" / "stress.png")
+    chart(table, ROOT / "docs" / "img" / "stress.png")

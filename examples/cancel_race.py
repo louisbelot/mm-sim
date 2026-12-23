@@ -167,4 +167,4 @@ if __name__ == "__main__":
                 by[f"{symbol} {model[:6]}"], moves[symbol][model] = row, row[6]
         table("every symbol, 12 sessions a row", by)
 
-    chart(curves, moves, ROOT / "docs" / "cancel_race.png")
+    chart(curves, moves, ROOT / "docs" / "img" / "cancel_race.png")
