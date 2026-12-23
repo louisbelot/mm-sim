@@ -4447,3 +4447,104 @@ entropy floor in the duel, to see whether the Cont-Xiong supra-competitive
 spreads appear once one learner can react to the other; for the blame clock,
 a memory that also records the punisher's undercut during the stick, so the
 binding deviation becomes visible.
+
+## 2026-12-23: Stale NAV and creation units
+
+An ETF whose basket trades in another time zone: the NAV is hours old, the
+dealer's fair value is a forecast, and the position at the close has to be
+carried or redeemed in whole creation units.
+
+Built:
+
+- `stale.py`: `World` (futures move F, unspanned part U, flow parameters) with
+  closed-form fair value error variances for the NAV and futures estimates.
+  `upper`/`lower` give the partial moments of a Gaussian above or below a
+  threshold, and `update` is the assumed-density filter on U: every outcome of a
+  one-second step (buy, sell, nothing) has a likelihood that is a constant plus
+  indicator functions of U against the ask and bid, so the matched posterior
+  mean and variance are closed form. `Dealer` runs the GLFT stationary ladder
+  around the NAV or the futures value, with an optional futures hedge and an
+  inventory target theta E[U]. `session` simulates n paths at once with three
+  flow classes (uninformed priced off P, public arbitrageurs on P, informed on
+  X) and splits P&L into edges against P, carry and the reveal q_T U_T.
+- `units.py`: the end-of-day creation/redemption problem as a Markov decision
+  process on an integer inventory grid. Policy iteration with an exact linear
+  solve per step, myopic and flatten benchmarks, stationary distribution,
+  long-run average cost and turnover, a simulator.
+- `examples/stale_nav.py` and `examples/creation_units.py`, two charts and a
+  README section.
+
+Design notes:
+
+- The model took three tries. First the uninformed flow was priced off the
+  futures value P: dealers that centered quotes on their estimate of X became
+  one-sided and earned less than the dealer that knew nothing. Then it was
+  priced off the dealer's own mid (Glosten-Milgrom noise): the stale dealer
+  made the most money, buying from uninformed sellers at the stale price and
+  selling to arbitrageurs at the same price, a pump paid for by traders that
+  ignore a 40-cent mispricing. Then off X with a cap (Avellaneda-Stoikov's
+  convention): the uninformed flow became so informative that the filter
+  pinned U to under a cent from it alone. The version kept is the first one
+  with the dealer always centered on P, which matches how these funds are made:
+  competing dealers anchor the price to futures, and U only shows up when the
+  basket reopens.
+- In that world informed trades are not a direct loss to a futures-based
+  dealer. It sells at P + delta and buys back near P' - delta with P a
+  martingale; the uninformed counterparty on the unwind pays U. What informed
+  flow does is leave inventory against U at the close, so the filter's job is
+  to set an inventory target, not to move the quote.
+- The GLFT ladder is built for |q - q*| up to 2Q with a hard limit of Q on q
+  itself, so a target does not run into the table's edge.
+- In `units.py` the inventory after the decision is clipped to the grid when
+  flow pushes it past the edge; the grid is checked wide enough by doubling it
+  (same policy in the middle, same average cost to 1e-9).
+
+Checks:
+
+- Partial moments against quadrature (three settings, 1e-9), finite far in the
+  tail; the filter update against the exact posterior by quadrature for buy,
+  sell and quiet steps (1e-10); a pulled side carries no information.
+- ADF against an exact grid filter (0.05-cent grid, Gaussian diffusion by
+  `gaussian_filter1d`) over 30 minutes: mean within 0.1 error sd, variance
+  calibrated within 25%. A longer scratch run (200 paths, 390 minutes) is in
+  the results below.
+- `session`: P&L equals edges + carry + reveal to 1e-8 for all four sources,
+  hedged or not; the hedged dealer has no carry; the NAV and futures errors
+  match sigma^2 t and sigma_u^2 t within 4 se at every minute; with no informed
+  flow the learner and the futures dealer produce identical paths; informed
+  flow leaves the futures dealer's reveal negative and the oracle's above it.
+- `units.py`: kernel rows sum to one, the flow pmf has variance sd^2 + 1/12,
+  policy iteration equals a plain value iteration written in the test,
+  the optimal policy is odd and monotone and beats myopic and flatten at every
+  inventory, the myopic band equals the closed form U/2 + c/(2aU), the average
+  cost matches 200,000 simulated days and (1 - disc) V(0) within 2%, a free
+  unit means flatten, and cheaper overnight risk widens the band and cuts
+  turnover.
+
+Results (2,000 paths of a 390-minute session, sigma_f 2, sigma_u 0.5 cents
+per root minute, A 2, k 1, informed 0.5 and arbitrageurs 1 per minute, GLFT
+gamma 0.01, Q 10):
+
+- RMS fair value error at the close: NAV 40.0 (closed form 40.7), futures 9.7
+  (9.9), filter 5.1 with a reported sd of 4.2.
+- P&L per day: NAV -130.7 (se 7.2), widened 2 cents -14.4, widened 6 cents
+  +17.7; futures 729.6 (2.4) with reveal -14.7; hedged 663.9 with reveal -47.5;
+  learner at theta 0.5 / 1 / 2: 754.2 / 769.6 / 749.0; oracle at theta 1 / 2:
+  779.5 / 773.1. Hedging cuts the daily sd from 108 to 50 for the futures
+  dealer and from 186 to 59 for the learner.
+- ADF against exact Bayes over a full session (scratch run, not a test): mean
+  squared error 29.0 against 27.3 at 350 minutes, but the ADF variance is 18.6
+  against 27.3. Projecting a posterior with a flat one-sided tail back to a
+  Gaussian every second loses the tail.
+- Creation units (50-lot units at $2,000, client imbalance sd 30 lots, overnight
+  a 0.0829 $/lot^2 unhedged and 0.0049 hedged): optimal band +-76 lots, redeem
+  down to 27, $393 a day, 0.130 units a day; myopic +-266, $1,921; flatten
+  every unit $959. Hedged with futures: band +-185 down to 136, $153 a day,
+  and the myopic rule never redeems. Simulated: 392 (2) and 151 (1). Unit cost
+  $250 to $8,000 moves the band from 42 to 116 lots.
+
+Next: the overnight value function from `units.py` as the terminal condition
+of the intraday quoting problem (so the ladder leans toward the nearest unit
+boundary near the close), the futures hedge as a choice with its own cost, and
+a Kalman-style fair value from a basket of proxies (ADRs, sector ETFs, FX)
+instead of one future.
