@@ -3914,6 +3914,136 @@ is the shape. Once c is a few times the move between checks, s/sqrt(lambda),
 the premium's sd grows about linearly in the band and the AP's profit falls as
 1/(1 + zeta), the same trade-off as an AMM's fee.
 
+### Stale NAV: fair value when the basket is closed
+
+A US-listed fund on Japanese stocks trades all through the US session while
+its basket has been closed since 1:30 am New York time. The published NAV is
+the morning's close, so a dealer that quotes around it is quoting a price that
+is hours old. Engle and Sarkar (2006) found the premiums of international ETFs
+much larger and more persistent than those of domestic funds for this reason,
+and Petajisto (2017) shows how much of the measured premium goes away once the
+stale price is adjusted for. Dealers price these funds off futures on the
+foreign index instead.
+
+`stale.py` sets this up in cents per share. The fund's value at minute t of the
+US session is X = beta F + U: F is the futures move since the basket's close
+and U the part futures don't span (index mismatch, the basket's own names),
+two independent Brownian motions with sigma_f = 2 and sigma_u = 0.5 cents per
+root minute. Three kinds of client trade with one dealer. Uninformed flow
+arrives at A exp(-k delta), with delta measured from the futures-implied value
+P = beta F (it knows public news, not U). Public arbitrageurs hit any quote on
+the wrong side of P. Informed traders know X and hit any quote on the wrong
+side of it. Every dealer quotes the GLFT stationary ladder; they differ in what
+they center it on and what they do with what they learn.
+
+- `nav`: centers on the stale NAV.
+- `futures`: centers on P.
+- `learn`: centers on P and runs a filter on U from its own fills. An informed
+  buy says U is above the ask, a quiet second says it is probably inside the
+  quotes. The likelihood of each outcome is a constant plus indicator
+  functions, so the Gaussian posterior's first two moments after the update
+  are closed-form truncated-normal moments (assumed density filtering, the
+  continuous cousin of Das's 2005 learning market maker).
+- `oracle`: knows U.
+
+![stale NAV](docs/stale_nav.png)
+
+Fair value error at the close, from `examples/stale_nav.py` (2,000 paths per
+dealer): the stale NAV is off by 40.0 cents RMS (closed form 40.7), futures by
+9.7 (9.9), and the filter by 5.1. The filter's own sd says 4.2, a little
+overconfident, and the next section explains where that comes from.
+
+The P&L split is the interesting part. Mark the day at the futures value
+P_T and what is left is q_T U_T, the gain or loss when the basket reopens and
+the NAV catches up:
+
+| dealer | P&L per day (se) | intraday | reveal (se) | sd | fills | informed fills |
+| --- | --- | --- | --- | --- | --- | --- |
+| nav | -130.7 (7.2) | -130.9 | 0.2 (2.1) | 321 | 172 | 28 |
+| nav, widened 6 cents | 17.7 (9.0) | 19.4 | -1.8 (2.1) | 404 | 46 | 10 |
+| futures | 729.6 (2.4) | 744.2 | -14.7 (0.5) | 108 | 742 | 160 |
+| futures, hedged | 663.9 (1.1) | 711.4 | -47.5 (1.0) | 50 | 714 | 147 |
+| learn, theta 1 | 769.6 (4.2) | 720.8 | 48.9 (1.0) | 186 | 757 | 159 |
+| learn, theta 1, hedged | 747.0 (1.3) | 744.1 | 2.9 (0.9) | 59 | 755 | 160 |
+| oracle, theta 1 | 779.5 (4.2) | 730.1 | 49.4 (1.2) | 190 | 742 | 159 |
+
+The stale dealer is run over: arbitrageurs and uninformed flow lift whichever
+side the futures moved toward, its inventory sits at the limit (mean |q| 9.7 of
+10) and it loses 131 cents a day. Widening by 6 cents only gets it to break
+even.
+
+The futures dealer barely notices the informed traders even though they make
+160 of its 742 fills. It sells to an informed buyer at P + delta and later buys
+back from uninformed flow at P' - delta, and P is a martingale that never
+learns U, so the round trip earns the spread. The uninformed seller on the
+other side is the one who pays U. What the informed flow does to the dealer is
+leave its inventory leaning against U at the close (reveal -14.7 cents, -47.5
+for the hedged dealer, whose flatter ladder lets inventory drift further).
+
+So the right use of the filter is an inventory target, not a shifted quote.
+With `theta` the dealer runs the same ladder on q - q* with q* = theta E[U],
+which ends the day long when it thinks the basket is cheap. At theta 1 the
+learner earns 40 cents a day more than the futures dealer (64 more in the
+reveal, 23 less intraday from quoting off-center), and the oracle with the same rule only adds 10 more. Earlier
+attempts at the model taught the same lesson the hard way: a dealer that
+centered its quotes on its estimate of X instead of on P ended up one-sided,
+because the uninformed flow is priced off P, and earned less than the dealer
+that knew nothing.
+
+### Why the filter is overconfident
+
+Run the same informed and uninformed outcomes through an exact Bayes filter on
+a 0.05-cent grid next to the Gaussian one (200 paths, fixed thresholds at plus
+and minus one cent). After 50 minutes they agree to 0.23 cents RMS and both are
+calibrated. After 350 minutes the Gaussian mean is still almost as good (mean
+squared error 29.0 against 27.3 for exact Bayes) but its reported variance is
+18.6 while the grid filter's is 27.3. The posterior after a run of same-side
+informed trades is a truncated shape with a flat tail on the far side, and
+projecting it back to a Gaussian every second throws that tail away. The
+dealer only uses the mean, so this costs little here.
+
+### Creation units and the overnight position
+
+The reveal is one reason the close matters. The other is size: the dealer's
+inventory is in shares and the fund only takes redemptions in creation units.
+`units.py` treats the end of each day as a lot-sizing problem. With q lots at
+the close, the dealer creates or redeems n units of U lots at c per unit and
+carries y = q - nU overnight at a risk cost a y^2; the next day's client flow
+adds a discretized normal move. The Bellman equation
+
+    V(q) = min_n  c |n| + a (q - nU)^2 + disc E V(q - nU + D)
+
+is solved by policy iteration on an integer grid. A one-day rule that only
+compares today's carry saving with the unit cost has a closed-form threshold,
+q > U/2 + c/(2aU).
+
+Assumptions in `examples/creation_units.py`: 50,000-share units at $2,000 each
+(fee plus trading the basket), daily client imbalance with sd 30,000 shares,
+risk aversion 1e-6 per dollar, overnight variance of one more session of the
+model above (0.41 $/share sd). Hedging overnight with futures leaves only the
+unspanned share (0.0588) of the variance.
+
+![creation units](docs/creation_units.png)
+
+| overnight | rule | inaction band (lots) | after trading | cost per day ($) | units per day |
+| --- | --- | --- | --- | --- | --- |
+| unhedged | optimal | +-76 | 27 | 393 | 0.130 |
+| unhedged | myopic | +-266 | 217 | 1921 | 0.035 |
+| unhedged | flatten every unit | +-25 | -24 | 959 | 0.471 |
+| futures hedged | optimal | +-185 | 136 | 153 | 0.051 |
+| futures hedged | myopic | never trades | | unbounded | 0 |
+
+Three things come out. The optimal policy is a band: do nothing inside +-76
+lots, and above it redeem whole units until 27 lots are left, so it never
+flattens. The myopic rule waits far too long because it ignores that inventory
+it keeps today is still there tomorrow, and costs five times as much. With a
+futures hedge the band widens to +-185 and the cost falls to $153 a day, while
+the myopic rule's threshold moves past any inventory the dealer will ever hold,
+so it never redeems at all. A Monte Carlo run of 200,000 days gives 392 (se 2)
+and 151 (se 1) against the exact stationary averages. Doubling the unit cost
+from $2,000 to $4,000 widens the band from 76 to 94 lots and raises the daily
+cost from 393 to 623.
+
 ## Options market making
 
 `options.py` quotes a chain of options on one underlying, hedges the delta on
