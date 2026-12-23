@@ -813,7 +813,7 @@ Built:
   clustered by session, the same formula the replay tables already used inline).
 - `examples/fill_quality.py`: both rules, both bots, six symbols, twelve sessions
   each, then markout curves by cause at 0, 1 s, 5 s, 30 s, 1 min and 5 min, and
-  `docs/fill_quality.png`.
+  `docs/img/fill_quality.png`.
 
 Checks:
 
@@ -892,7 +892,7 @@ Built:
 - `Fit.residuals(params)`: time-rescaled waits between market orders per side.
 - `qr._decay`: the exponential sums by summing the last m events directly when
   that is cheaper than `hawkes.decayed_at`'s overflow buckets.
-- `examples/order_memory.py`, a README section and `docs/order_memory.png`.
+- `examples/order_memory.py`, a README section and `docs/img/order_memory.png`.
 
 Checks:
 
@@ -986,7 +986,7 @@ Built:
   including partial cancels as X messages (the test helper it replaces dropped
   them). Fitting the model's own output with `qr.fit` gives the event study on
   model and tape with the same code.
-- `examples/cancel_race.py`, a README section and `docs/cancel_race.png`.
+- `examples/cancel_race.py`, a README section and `docs/img/cancel_race.png`.
 
 Checks:
 
@@ -1819,7 +1819,7 @@ Built:
 - `RegimeLean` in `bots.py`: a quoting signal that shifts the fair value by
   P(buyer) - P(seller).
 - `tournament.result` split out of `session` so `trial` builds the same rows.
-- `examples/execution.py` and `docs/execution.png`.
+- `examples/execution.py` and `docs/img/execution.png`.
 
 Design notes:
 
@@ -1930,8 +1930,8 @@ Built:
 - `informed.Bursty`, an informed trader switched on and off by a two-state
   Markov chain; `InformedTrader._trade` split out for it.
 - `bots.Widen` and a `widen` option on `Quoter` and `GLFT`.
-- `examples/stealth.py` with `docs/stealth.png`, `examples/toxic_bursts.py`
-  with `docs/toxic_bursts.png`.
+- `examples/stealth.py` with `docs/img/stealth.png`, `examples/toxic_bursts.py`
+  with `docs/img/toxic_bursts.png`.
 
 Design notes:
 
@@ -2021,8 +2021,8 @@ Built:
   halted, time from the low back to within 2 ticks).
 - `Context` now takes an order's price from the ACCEPTED event, so an order the
   venue repriced shows its real price.
-- `examples/flash_crash.py` with `docs/flash_crash.png`;
-  `examples/strategies.py` with `docs/strategies.png`, the P&L distribution of
+- `examples/flash_crash.py` with `docs/img/flash_crash.png`;
+  `examples/strategies.py` with `docs/img/strategies.png`, the P&L distribution of
   four bots on calm and informed flow, now near the top of the README.
 
 Design notes:
@@ -2112,7 +2112,7 @@ Built:
 - `irl.py`: `match` fits penalties and the believed market (A, k) by least
   squares on quotes at visited states; `boltzmann` fits penalties and the
   inverse temperature by maximum likelihood for a stochastic discrete policy.
-- `examples/robust_mm.py` with `docs/robust_mm.png`, `examples/arl_mm.py`,
+- `examples/robust_mm.py` with `docs/img/robust_mm.png`, `examples/arl_mm.py`,
   `examples/inverse_rl.py`, and a README section.
 
 Design notes:
@@ -2200,7 +2200,7 @@ Built:
   values of any (n, q) table in the hidden world, `simulate` runs any quoter
   with the filter alongside.
 - `regime.Env` and `learned` for PPO with or without the belief.
-- `examples/regime_mm.py` with `docs/regime_mm.png`, `examples/regime_rl.py`,
+- `examples/regime_mm.py` with `docs/img/regime_mm.png`, `examples/regime_rl.py`,
   and a README section.
 
 Design notes:
@@ -2374,7 +2374,7 @@ Built:
   and `blind` (the ce table at the prior belief), all scored exactly by
   `evaluate` on the same grid, plus a Monte Carlo `simulate` with the true
   hidden state.
-- `examples/hidden_flow.py` and `docs/hidden_flow.png`: depth regimes
+- `examples/hidden_flow.py` and `docs/img/hidden_flow.png`: depth regimes
   (A 140/40, k 1.5/0.75), Campi and Zabaljauregui's intensity shapes, and a
   switching-rate sweep.
 
@@ -2447,7 +2447,7 @@ Built `duopoly.py`: two makers on one book, each with its own inventory, the
 dynamic game solved exactly on (n, q1, q2), plus the cartel and the lone
 monopolist in the same flow, policy evaluation and a Monte Carlo simulator.
 `examples/duopoly.py` sweeps the tick with and without a drift adversary and
-draws `docs/duopoly.png`.
+draws `docs/img/duopoly.png`.
 
 Design notes:
 
@@ -2532,7 +2532,7 @@ policy evaluation, stationary Nash, cartel, exact best response), and two
 tabular Q-learners trained against each other on the same flow, with
 asynchronous or synchronous updates. `examples/learners.py` trains 16 pairs
 for 1M steps at three ticks, with and without time priority, and draws
-`docs/learners.png`. `duopoly.py` lost two closures: the stage equilibrium
+`docs/img/learners.png`. `duopoly.py` lost two closures: the stage equilibrium
 and the cartel's joint step are now `equilibrium` and `joint`, shared by the
 finite-horizon and the stationary solvers.
 
@@ -4144,7 +4144,7 @@ Built:
 - `crash.even` (a fixed-clock seller built on `Executor`), `crash.run(clock=,
   lag=)` for that seller and for maker entry latency; `Crash` gains shares
   crossed, lowest cross, extensions and the seller's finishing time.
-- `examples/halt_auction.py` and `docs/halt_auction.png`.
+- `examples/halt_auction.py` and `docs/img/halt_auction.png`.
 
 Design notes:
 
@@ -4548,3 +4548,9 @@ of the intraday quoting problem (so the ladder leans toward the nearest unit
 boundary near the close), the futures hedge as a choice with its own cost, and
 a Kalman-style fair value from a basket of proxies (ADRs, sector ETFs, FX)
 instead of one future.
+
+## 2026-12-23: a front page and an index
+
+The README had grown to 6,738 lines, so it is now a front page and the write-ups moved,
+unchanged, to 26 pages in `docs/` with an index. Figures moved to `docs/img/` and the
+examples write there.
